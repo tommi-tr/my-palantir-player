@@ -69,7 +69,7 @@ move 820 600
 wait 300
 wheel -4
 log volume abbassato con la rotella
-move 645 600
+move 722 600
 wait 100
 wheel 2
 wait 300

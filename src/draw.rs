@@ -96,7 +96,8 @@ impl App {
         }
         if e.kind == Kind::Video {
             if self.media_seen {
-                let (light, px) = (self.lightened(), self.screen());
+                // Ingrandendo servono tutti i pixel.
+                let (light, px) = (self.lightened() && self.view.zoom < 1.05, self.screen());
                 let g = &self.g;
                 if let Some(b) = self.media.as_mut().and_then(|m| m.frame(g, px, !light)) {
                     let n = self.natural().unwrap_or((16.0, 9.0, true));
