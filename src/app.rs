@@ -449,7 +449,7 @@ impl App {
     pub fn uses_handler(&self, e: &Entry) -> bool {
         e.kind == Kind::Handler || (e.kind == Kind::Office && self.set.office_handler && !matches!(e.ext.as_str(), "csv" | "tsv"))
             // I vecchi formati binari li sappiamo leggere solo come testo: se Office c'è, meglio lui.
-            || (matches!(e.ext.as_str(), "doc" | "dot" | "ppt" | "pps") && crate::preview::clsid(&e.ext).is_some())
+            || (matches!(e.ext.as_str(), "doc" | "dot" | "ppt" | "pps" | "rtf") && crate::preview::clsid(&e.ext).is_some())
     }
 
     fn settled(&mut self) {
@@ -1092,7 +1092,10 @@ impl App {
             }
             0x1b if self.full => self.act(Act::Fullscreen),
             0x7a | 0x0d => self.act(Act::Fullscreen),
-            0x70 => self.modal = Modal::Keys,
+            0x70 => {
+                self.modal = Modal::Keys;
+                self.set_scroll = 0.0;
+            }
             0x74 => self.rescan(),
             k if ctrl && k == c('O') => self.act(Act::OpenDialog),
             k if ctrl && k == c('C') => self.copy(),

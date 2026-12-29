@@ -3,10 +3,15 @@ $ErrorActionPreference = 'Continue'
 $root = (Get-Location).Path
 $out = "$root\smoke"; $m = "$out\media"
 New-Item -ItemType Directory -Force $m | Out-Null
-try { Install-WindowsFeature Server-Media-Foundation | Out-Null } catch { Write-Host "MF: $_" }
-if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg-shared -y --no-progress | Out-Null; $env:Path += ";C:\ProgramData\chocolatey\bin" }
-python -m pip install --quiet pillow pillow-heif python-docx python-pptx openpyxl reportlab 2>&1 | Out-Null
+# Preparativi in parallelo: codec di Windows, ffmpeg e librerie per creare i campioni.
+$t0 = Get-Date
+$mf = Start-ThreadJob { Install-WindowsFeature Server-Media-Foundation | Out-Null }
+$ff = Start-ThreadJob { if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg-shared -y --no-progress | Out-Null } }
+$py = Start-ThreadJob { python -m pip install --quiet pillow pillow-heif python-docx python-pptx openpyxl reportlab 2>&1 | Out-Null }
+foreach ($j in $mf, $ff, $py) { $j | Receive-Job -Wait; Write-Host "pronto dopo $([int]((Get-Date) - $t0).TotalSeconds) s" }
+$env:Path += ';C:\ProgramData\chocolatey\bin'
 python tools/make_samples.py $m 2>&1 | Select-String -NotMatch 'x265'
+Write-Host "campioni dopo $([int]((Get-Date) - $t0).TotalSeconds) s"
 $env:APPDATA = "$out\appdata"
 $exe = "$root\target\debug\palantir.exe"
 function Run($name, $file, $lines, $secs = 170) {
@@ -25,4 +30,7 @@ foreach ($f in $files) {
 }
 $lines += 'quit'
 Run formati $files[0].FullName $lines
+$ui = (Get-Content tools/interfaccia.txt) -replace '@', "$out\"
+Run interfaccia $files[0].FullName $ui 60
 Remove-Item -Recurse -Force $m, "$out\appdata"
+python tools/provini.py $out

@@ -49,6 +49,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item target/release/palantir.exe dist/Palantir-portatile.exe
           Get-ChildItem -Recurse dist | Select-Object FullName, Length | Format-Table -AutoSize
+      - name: Prova l'installer
+        run: tools/prova-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: palantir
@@ -57,8 +59,9 @@ jobs:
             dist/Palantir-portatile.exe
 
   test:
-    name: Prove su Windows
+    name: Test
     runs-on: windows-latest
+    timeout-minutes: 25
     defaults:
       run:
         shell: pwsh
@@ -69,10 +72,28 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: test-${{ hashFiles('Cargo.lock') }}
+          key: unit-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked
+
+  smoke:
+    name: Prova dal vivo su Windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: smoke-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --locked --features testkit
       - run: tools/fetch-mpv.ps1 target/debug
+      # Scheda audio virtuale: le macchine di GitHub non ne hanno una.
+      - uses: LABSN/sound-ci-helpers@v1
       - name: Prova dal vivo
         run: tools/smoke.ps1
       - uses: actions/upload-artifact@v4
@@ -83,7 +104,7 @@ jobs:
 
   release:
     name: Pubblica
-    needs: [build, test]
+    needs: [build, test, smoke]
     # Le versioni "-dev" non si pubblicano. Una versione già uscita non si riscrive.
     if: github.event_name == 'push' && !contains(needs.build.outputs.version, '-')
     runs-on: ubuntu-latest

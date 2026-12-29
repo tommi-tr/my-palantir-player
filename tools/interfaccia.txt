@@ -1,0 +1,54 @@
+size 1280 800
+ready
+log inizio
+wheel -1
+ready
+log dopo uno scatto di rotella
+wheel 1
+click 1240 400
+ready
+log dopo la freccia destra
+key 25
+ready
+log dopo la freccia sinistra
+wheel 3 ctrl
+wait 300
+log ingrandita
+shot @u1-zoom.png
+key 30
+move 60 22
+wait 1200
+shot @u2-apricon.png
+key 1b
+move 600 400
+wait 300
+click 1117 22
+wait 500
+shot @u3-impostazioni.png
+wheel -6
+wait 400
+shot @u4-impostazioni.png
+key 1b
+key 70
+wait 400
+shot @u5-tasti.png
+key 1b
+key 49
+wait 900
+shot @u6-info.png
+key 49
+click 160 22
+ready
+wait 400
+log tolto il primo formato
+shot @u7-filtro.png
+key 41
+ready
+log di nuovo tutti
+key 46
+wait 600
+shot @u8-schermo.png
+key 46
+wait 400
+log fine
+quit

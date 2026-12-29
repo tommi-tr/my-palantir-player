@@ -48,5 +48,9 @@ fn main() {
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), w!("Palantir"), MB_ICONERROR) };
     }
     // Uscita immediata: niente attese per thread che stanno ancora decodificando.
-    std::process::exit(0);
+    // `exit` passerebbe comunque dalle DLL caricate (codec, estensioni di Esplora file), e qualcuna si blocca.
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
 }

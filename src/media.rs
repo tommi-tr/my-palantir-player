@@ -350,7 +350,9 @@ impl Mpv {
                 return None;
             }
             let mut m = Mpv { a, h, rc: std::ptr::null_mut(), st: Status::Loading, video, last: None };
-            let cfg: [(&CStr, &CStr); 10] = [
+            let cfg: [(&CStr, &CStr); 11] = [
+                // Senza una scheda audio il video deve comunque scorrere.
+                (c"audio-fallback-to-null", c"yes"),
                 (c"vo", c"libmpv"),
                 (c"hwdec", c"auto-copy-safe"),
                 (c"keep-open", c"yes"),

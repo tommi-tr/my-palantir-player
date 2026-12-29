@@ -137,7 +137,7 @@ fn run(j: &Job, tx: &Sender<Loaded>) -> Result<Content, String> {
         Kind::Office => office::load(p, &j.ext).map(|l| match l {
             office::Loaded::Pages(v) | office::Loaded::TextOnly(v) => Content::Doc(v),
         }),
-        Kind::Handler | Kind::Other => decode::shell_image(p, 256, false).map(Content::Image).map_err(|e| e.message()),
+        Kind::Handler | Kind::Other => decode::shell_image(p, 256, false).map(Content::Image).map_err(|_| "Nessuna anteprima per questo tipo di file.".into()),
     }
 }
 

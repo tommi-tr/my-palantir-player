@@ -48,6 +48,108 @@ pub(super) fn doc(path: &Path) -> Result<Vec<DocPage>, String> {
     paginate(&doc_text(&w, &t).ok_or_else(bad)?, 14.7, A4)
 }
 
+pub(super) fn rtf(path: &Path) -> Result<Vec<DocPage>, String> {
+    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    if !b.starts_with(b"{\\rtf") {
+        return Err("Documento RTF non leggibile.".into());
+    }
+    paginate(&rtf_text(&b), 14.7, A4)
+}
+
+/// Il solo testo di un RTF: salta tabelle di caratteri, stili, immagini e campi nascosti.
+fn rtf_text(b: &[u8]) -> String {
+    const SKIP: [&str; 14] = [
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "footer", "fldinst", "listtable",
+        "listoverridetable", "themedata", "datastore", "generator",
+    ];
+    let mut out: Vec<u16> = vec![];
+    // Per ogni gruppo aperto: va saltato? quanti caratteri di ripiego seguono un \u?
+    let mut stack = vec![(false, 1usize)];
+    let (mut i, mut drop) = (0, 0);
+    while i < b.len() {
+        let (skip, uc) = *stack.last().unwrap();
+        let mut put = |c: char, drop: &mut usize| {
+            if *drop > 0 {
+                *drop -= 1;
+            } else if !skip {
+                out.extend(c.encode_utf16(&mut [0; 2]).iter());
+            }
+        };
+        let c = b[i];
+        i += 1;
+        match c {
+            b'{' => stack.push((skip, uc)),
+            b'}' => {
+                drop = 0;
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+            }
+            b'\r' | b'\n' => {}
+            b'\\' => {
+                let Some(&n) = b.get(i) else { break };
+                if !n.is_ascii_alphabetic() {
+                    i += 1;
+                    match n {
+                        b'\'' => {
+                            let h = b.get(i..i + 2).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+                            i += 2;
+                            put(cp1252(h.unwrap_or(b'?')), &mut drop);
+                        }
+                        b'~' => put('\u{a0}', &mut drop),
+                        b'_' => put('-', &mut drop),
+                        b'\\' | b'{' | b'}' => put(n as char, &mut drop),
+                        b'\r' | b'\n' => put('\n', &mut drop),
+                        b'*' => stack.last_mut().unwrap().0 = true,
+                        _ => {}
+                    }
+                    continue;
+                }
+                let a = i;
+                while b.get(i).is_some_and(|c| c.is_ascii_alphabetic()) {
+                    i += 1;
+                }
+                let w = std::str::from_utf8(&b[a..i]).unwrap_or("");
+                let a = i;
+                if b.get(i) == Some(&b'-') {
+                    i += 1;
+                }
+                while b.get(i).is_some_and(|c| c.is_ascii_digit()) {
+                    i += 1;
+                }
+                let n: Option<i64> = std::str::from_utf8(&b[a..i]).ok().and_then(|s| s.parse().ok());
+                if b.get(i) == Some(&b' ') {
+                    i += 1;
+                }
+                match w {
+                    "par" | "line" | "row" | "sect" => put('\n', &mut drop),
+                    "page" => put('\u{c}', &mut drop),
+                    "tab" | "cell" => put('\t', &mut drop),
+                    "bullet" => put('•', &mut drop),
+                    "emdash" => put('—', &mut drop),
+                    "endash" => put('–', &mut drop),
+                    "lquote" => put('‘', &mut drop),
+                    "rquote" => put('’', &mut drop),
+                    "ldblquote" => put('“', &mut drop),
+                    "rdblquote" => put('”', &mut drop),
+                    "uc" => stack.last_mut().unwrap().1 = n.unwrap_or(1).clamp(0, 8) as usize,
+                    "u" => {
+                        if !skip {
+                            out.push(n.unwrap_or(63) as u16);
+                        }
+                        drop = uc;
+                    }
+                    "bin" => i += n.unwrap_or(0).max(0) as usize,
+                    w if SKIP.contains(&w) => stack.last_mut().unwrap().0 = true,
+                    _ => {}
+                }
+            }
+            c => put(cp1252(c), &mut drop),
+        }
+    }
+    String::from_utf16_lossy(&out)
+}
+
 /// Ricompone il testo dalla "piece table" del formato Word 97-2003.
 fn doc_text(w: &[u8], t: &[u8]) -> Option<String> {
     let clx = t.get(u32_(w, 0x1a2)? as usize..)?.get(..u32_(w, 0x1a6)? as usize)?;
@@ -175,6 +277,12 @@ pub(super) fn open_document(path: &Path) -> Result<Vec<DocPage>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rtf_to_text() {
+        let s = br"{\rtf1\ansi{\fonttbl\f0 Arial;}{\*\generator X;}\f0 Perch\'e9 \b no\b0 ?\par\u8364?10 \{a\}{\pict 00ff}\tab fine}";
+        assert_eq!(rtf_text(s), "Perché no?\n€10 {a}\tfine");
+        rtf_text(br"{\rtf1 }}}\'z\bin999999999 \");
+    }
     #[test]
     fn piece_table() {
         let mut w = vec![0u8; 0x400];

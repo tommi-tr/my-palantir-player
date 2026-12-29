@@ -18,7 +18,7 @@ testkit = []
 windows-numerics = "0.3"
 windows-core = "0.62"
 heifer = { version = "1.12", default-features = false, features = ["heic", "avif"] }
-image = { version = "0.25", default-features = false, features = ["gif", "png", "webp", "tga", "hdr", "exr", "qoi", "pnm", "dds", "ff"] }
+image = { version = "0.25", default-features = false, features = ["gif", "png", "ico", "bmp", "webp", "tga", "hdr", "exr", "qoi", "pnm", "dds", "ff"] }
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 lofty = "0.22"
 calamine = { version = "0.32", features = ["dates"] }

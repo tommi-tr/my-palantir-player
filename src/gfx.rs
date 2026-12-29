@@ -110,7 +110,7 @@ pub fn dwrite() -> Result<IDWriteFactory> {
     unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
 }
 
-fn pick_family(dw: &IDWriteFactory, names: &[&str]) -> Vec<u16> {
+pub fn pick_family(dw: &IDWriteFactory, names: &[&str]) -> Vec<u16> {
     unsafe {
         let mut col: Option<IDWriteFontCollection> = None;
         let _ = dw.GetSystemFontCollection(&mut col, false);
@@ -348,7 +348,10 @@ impl Gfx {
                 Al::C => DWRITE_TEXT_ALIGNMENT_CENTER,
                 Al::R => DWRITE_TEXT_ALIGNMENT_TRAILING,
             });
-            if !wrap {
+            if wrap {
+                // I percorsi lunghi vanno a capo anche a metà parola.
+                let _ = t.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+            } else {
                 let _ = t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 let _ = t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
                 if f == Family::Ui {

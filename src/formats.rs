@@ -59,8 +59,8 @@ pub fn classify(ext: &str) -> (Kind, &'static str) {
         "doc" | "docx" | "docm" | "dot" | "dotx" => (Office, "DOC"),
         "xls" | "xlsx" | "xlsm" | "xlsb" | "xltx" => (Office, "XLS"),
         "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "potx" => (Office, "PPT"),
-        "csv" | "tsv" | "ods" | "odt" | "odp" => (Office, ""),
-        "rtf" | "msg" | "vsd" | "vsdx" => (Handler, ""),
+        "csv" | "tsv" | "ods" | "odt" | "odp" | "rtf" => (Office, ""),
+        "msg" | "vsd" | "vsdx" => (Handler, ""),
         "txt" | "log" | "md" | "json" | "xml" | "yaml" | "yml" | "ini" | "cfg" | "conf" | "toml" | "srt" | "vtt"
         | "html" | "htm" | "css" | "js" | "ts" | "tsx" | "jsx" | "py" | "rs" | "c" | "h" | "cpp" | "hpp" | "cs"
         | "java" | "kt" | "go" | "rb" | "php" | "sh" | "bat" | "cmd" | "ps1" | "sql" | "tex" | "nfo" | "reg"

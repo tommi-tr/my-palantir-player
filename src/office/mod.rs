@@ -5,9 +5,10 @@ mod grid;
 mod legacy;
 mod pptx;
 
+use std::sync::Mutex;
 use crate::gfx::{rect, Rect};
 use crate::image_data::ImageData;
-use crate::util::{wide, Agile};
+use crate::util::Agile;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -65,11 +66,12 @@ pub fn load(path: &Path, ext: &str) -> Result<Loaded, String> {
         "odt" | "odp" => legacy::open_document(path).map(Loaded::TextOnly),
         "doc" | "dot" => legacy::doc(path).map(Loaded::TextOnly),
         "ppt" | "pps" => legacy::ppt(path).map(Loaded::TextOnly),
+        "rtf" => legacy::rtf(path).map(Loaded::TextOnly),
         _ => Err("Formato non gestito".into()),
     };
     match r {
         // Un file .doc può essere in realtà un .docx rinominato, e viceversa.
-        Err(e) if matches!(ext, "doc" | "dot") => docx::load(path).map(Loaded::Pages).map_err(|_| e),
+        Err(e) if matches!(ext, "doc" | "dot") => docx::load(path).map(Loaded::Pages).or_else(|_| legacy::rtf(path).map(Loaded::TextOnly)).map_err(|_| e),
         Err(e) if matches!(ext, "ppt" | "pps") => pptx::load(path).map(Loaded::Pages).map_err(|_| e),
         Err(e) if matches!(ext, "docx" | "docm") => legacy::doc(path).map(Loaded::TextOnly).map_err(|_| e),
         r => r,
@@ -195,6 +197,27 @@ pub struct Rich {
     pub runs: Vec<(u32, u32, Style)>,
 }
 
+/// Il carattere del documento se è installato, altrimenti quello che gli somiglia di più.
+fn family(dw: &IDWriteFactory, name: &str) -> Vec<u16> {
+    static SEEN: Mutex<Vec<(String, Vec<u16>)>> = Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(f) = seen.iter().find(|f| f.0 == name) {
+        return f.1.clone();
+    }
+    let l = name.to_lowercase();
+    let has = |w: &[&str]| w.iter().any(|w| l.contains(w));
+    let like: &[&str] = if has(&["mono", "courier", "consol", "code"]) {
+        &["Consolas", "Courier New"]
+    } else if !has(&["sans"]) && has(&["serif", "times", "cambria", "georgia", "garamond", "roman", "palatino", "book"]) {
+        &["Cambria", "Times New Roman"]
+    } else {
+        &["Calibri", "Arial"]
+    };
+    let f = crate::gfx::pick_family(dw, &[&[name], like, &["Segoe UI", "Tahoma"]].concat());
+    seen.push((name.into(), f.clone()));
+    f
+}
+
 impl Rich {
     pub fn push(&mut self, s: &str, st: &Style) {
         let a = self.text.len() as u32;
@@ -229,7 +252,7 @@ impl Rich {
         unsafe {
             let f = dw
                 .CreateTextFormat(
-                    PCWSTR(wide(&base.font).as_ptr()),
+                    PCWSTR(family(dw, &base.font).as_ptr()),
                     None,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -248,7 +271,7 @@ impl Rich {
             let l = dw.CreateTextLayout(&self.text, &f, w.max(1.0), 1e6).ok()?;
             for (a, n, s) in &self.runs {
                 let r = DWRITE_TEXT_RANGE { startPosition: *a, length: *n };
-                let _ = l.SetFontFamilyName(PCWSTR(wide(&s.font).as_ptr()), r);
+                let _ = l.SetFontFamilyName(PCWSTR(family(dw, &s.font).as_ptr()), r);
                 let _ = l.SetFontSize(s.size.clamp(1.0, 2000.0), r);
                 if s.bold {
                     let _ = l.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, r);
