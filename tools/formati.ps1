@@ -16,6 +16,8 @@ foreach ($k in 'Images', 'Videos', 'Audios', 'Docs', 'Texts') {
     $f = "$m\prova.$e"
     if (-not (Test-Path $f)) { throw "Manca il campione per .$e" }
     $lines += "open $f", 'ready'
+    # Il primo SVG con scritte legge tutti i caratteri di Windows: su una macchina di prova lenta 20 secondi non bastano.
+    if ($e -eq 'svg') { $lines += 'ready', 'ready' }
     $lines += switch ($k) {
       'Images' { 'non ERRORE'; if ($e -eq 'jxr') { 'atteso di 256x256 ' } elseif ($e -in (-split 'raw cr2 cr3 nef nrw arw dng orf rw2 raf pef srw')) { 'atteso di 1200x800 ' } else { 'atteso di 320x200 ' } }
       'Videos' { 'atteso err=None'; 'atteso dims=Ready(Some((352, 288)))'; 'atteso suono=true' }
