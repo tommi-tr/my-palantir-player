@@ -33,6 +33,7 @@ jobs:
             ~/.cargo/registry
             target
           key: release-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-
       - id: version
         run: |
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -73,6 +74,7 @@ jobs:
             ~/.cargo/registry
             target
           key: unit-${{ hashFiles('Cargo.lock') }}
+          restore-keys: unit-
       - run: cargo test --locked
 
   smoke:
@@ -90,6 +92,7 @@ jobs:
             ~/.cargo/registry
             target
           key: smoke-${{ hashFiles('Cargo.lock') }}
+          restore-keys: smoke-
       - run: cargo build --locked --features testkit
       - run: tools/fetch-mpv.ps1 target/debug
       # Scheda audio virtuale: le macchine di GitHub non ne hanno una.
