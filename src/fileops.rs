@@ -94,7 +94,10 @@ fn run(op: &Op) -> Result<PathBuf, Text> {
             Ok(to)
         }
         Op::Rotate { path, ext, turns } => {
-            wait_free(path)?;
+            // Un video si modifica mentre è aperto: non serve che sia libero.
+            if !crate::rotate::video(ext) {
+                wait_free(path)?;
+            }
             crate::rotate::rotate(path, ext, *turns).map(|_| path.clone())
         }
     }

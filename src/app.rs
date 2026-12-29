@@ -236,6 +236,8 @@ pub struct App {
     pub path_rect: Rect,
     /// Punto a cui riprendere un video chiuso un attimo per rinominarlo.
     resume: Option<f64>,
+    /// Quarti di giro già salvati nel video, che la copia aperta adesso non sa ancora.
+    pub saved_rot: u8,
 }
 
 /// Un avviso lungo resta il tempo di leggerlo.
@@ -333,6 +335,7 @@ impl App {
             editing: None,
             path_rect: Rect::default(),
             resume: None,
+            saved_rot: 0,
         }
     }
 
@@ -554,6 +557,7 @@ impl App {
         self.editing = None;
         self.no_thumb = None;
         self.resume = None;
+        self.saved_rot = 0;
         self.media = None;
         self.media_err = None;
         self.media_dims.set(Status::Loading);
@@ -1187,7 +1191,7 @@ impl App {
 
     pub fn rotate(&mut self, d: i32) {
         self.view = View { rot: (self.view.rot as i32 + d).rem_euclid(4) as u8, ..Default::default() };
-        let Some(e) = self.entry().filter(|e| e.kind == Kind::Image && self.set.save_rotation) else { return };
+        let Some(e) = self.entry().filter(|e| matches!(e.kind, Kind::Image | Kind::Video) && self.set.save_rotation) else { return };
         if !crate::rotate::supported(&e.ext) {
             self.say(tx::E_ROTATE_FORMAT);
             return;
@@ -1396,6 +1400,8 @@ impl App {
             self.media_dims.set(Status::Loading);
             self.settle = None;
             self.resume = (at > 0.0).then_some(at);
+            // Riaperto, il video sarà già girato di suo.
+            self.view.rot = (self.view.rot + 4 - std::mem::take(&mut self.saved_rot)) % 4;
             self.started = on;
         }
         if self.handler_on {
@@ -1642,6 +1648,21 @@ impl App {
     fn rotated(&mut self, path: &Path, turns: u8) {
         let Some(i) = self.all.iter().position(|e| e.path == path) else { return };
         let Some(e) = Entry::from_path(path) else { return };
+        if self.cur == Some(i) && e.kind == Kind::Video {
+            // Il video continua com'è, girato a schermo: il file nuovo si leggerà la prossima volta.
+            if self.media.is_some() {
+                self.saved_rot = (self.saved_rot + turns) % 4;
+            } else {
+                self.view.rot = (self.view.rot + 4 - turns) % 4;
+            }
+            self.all[i] = e;
+            self.cache.retain(|k, _| k.path != path);
+            self.schedule();
+            if self.set.info_open {
+                self.load_info();
+            }
+            return;
+        }
         let old = self.all[i].mtime;
         self.cache.retain(|k, s| k.path != path || (self.cur == Some(i) && s.q != Quality::Thumb));
         if self.cur == Some(i) && e.mtime != old {
@@ -1733,6 +1754,7 @@ impl App {
         self.stale = None;
         self.icon = decode::from_memory(include_bytes!("../assets/palantir.png"), None, Some(1)).ok().and_then(|i| self.g.upload(&i).ok());
         let started = self.started;
+        self.view.rot = (self.view.rot + 4 - self.saved_rot) % 4;
         self.stop();
         self.started = started;
         self.settle = Some(Instant::now());

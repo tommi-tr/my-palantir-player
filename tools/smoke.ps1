@@ -41,7 +41,7 @@ $ui = (Get-Content tools/interfaccia.txt) -replace '@', "$out\"
 Run interfaccia $files[0].FullName $ui 90
 # Lingue, percorso, cestino, rotazioni salvate e "Apri con".
 Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
-Run novita $files[0].FullName ((Get-Content tools/novita.txt -Encoding utf8) -replace '@', "$out\") 240
+Run novita $files[0].FullName ((Get-Content tools/novita.txt -Encoding utf8) -replace '@', "$out\") 300
 Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Format-Table Name, MainWindowTitle -AutoSize | Out-String | Write-Host
 if (Get-Process OpenWith -ErrorAction SilentlyContinue) { Write-Host '::error::"Apri con" ha aperto anche la finestra di Windows'; $male = 1 }
 if (-not (Get-Process mspaint -ErrorAction SilentlyContinue)) { Write-Host '::error::"Apri con" non ha avviato Paint'; $male = 1 }

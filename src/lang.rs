@@ -137,8 +137,8 @@ texts! {
     RENAMED: "File renamed. Ctrl+Z to undo", "File rinominato. Ctrl+Z per annullare";
     MOVED: "Moved to {0}. Ctrl+Z to undo", "Spostato in {0}. Ctrl+Z per annullare";
     MOVED_BACK: "Name and folder as before", "Nome e cartella come prima";
-    ROTATION_SAVED: "Photo saved rotated", "Foto salvata ruotata";
-    ROTATION_UNDONE: "Photo turned back", "Foto rimessa com'era";
+    ROTATION_SAVED: "Rotation saved", "Rotazione salvata";
+    ROTATION_UNDONE: "Turned back as it was", "Rimesso com'era";
     NOTHING_TO_UNDO: "Nothing to undo", "Niente da annullare";
     E_IN_USE: "Another program is using this file. Close it there and try again", "Un altro programma sta usando questo file. Chiudilo lì e riprova";
     E_DENIED: "Windows doesn't allow changes to this file or folder", "Windows non permette di modificare questo file o questa cartella";
@@ -152,8 +152,8 @@ texts! {
     E_NO_BIN: "There is no Recycle Bin here: the file wasn't deleted", "Qui non c'è il cestino: il file non è stato eliminato";
     E_TRASH: "The file wasn't deleted. Try again", "Il file non è stato eliminato. Riprova";
     E_BIN_EMPTIED: "This file is no longer in the Recycle Bin", "Questo file non è più nel cestino";
-    E_ROTATE_FORMAT: "Rotated on screen only: this format can't be saved without losing quality", "Ruotata solo a schermo: questo formato non si può salvare senza perdere qualità";
-    E_ROTATE: "Rotated on screen only: the photo wasn't saved, the original is untouched", "Ruotata solo a schermo: la foto non è stata salvata, l'originale è intatto";
+    E_ROTATE_FORMAT: "Rotated on screen only: this format can't be saved without losing quality", "Rotazione solo a schermo: questo formato non si può salvare senza perdere qualità";
+    E_ROTATE: "Rotated on screen only: it couldn't be saved, the file is untouched", "Rotazione solo a schermo: non è stato possibile salvarla, il file è intatto";
 
     // ---------------------------------------------------------------- errori di lettura
     E_CODEC: "Windows doesn't have the codecs to play this file.", "Windows non ha i codec per riprodurre questo file.";
@@ -270,7 +270,7 @@ texts! {
     S_UPSCALE_SUB: "They fill the window even if they lose sharpness", "Riempiono la finestra anche se perdono nitidezza";
     S_KEEP_ZOOM: "Keep the zoom when changing file", "Mantieni lo zoom cambiando file";
     S_KEEP_ZOOM_SUB: "Handy for comparing similar shots", "Utile per confrontare scatti simili";
-    S_ROTATION: "Save rotated photos", "Salva le foto ruotate";
+    S_ROTATION: "Save rotated photos and videos", "Salva le foto e i video ruotati";
     S_ROTATION_SUB: "Without losing quality. Off: they only turn on screen", "Senza perdere qualità. Spento: girano solo a schermo";
     S_MEDIA: "Video and audio", "Video e audio";
     S_LIGHT: "Videos larger than the screen (4K…)", "Video più grandi dello schermo (4K…)";
@@ -337,7 +337,7 @@ texts! {
     D_FIT: "Fit to window", "Adatta alla finestra";
     D_ACTUAL: "Actual size (100%)", "Dimensioni reali (100%)";
     D_DOUBLE: "Actual size; full screen for videos", "Dimensioni reali; schermo intero per i video";
-    D_ROTATE: "Rotate and save the photo (Shift: the other way)", "Ruota la foto e la salva (Maiusc: verso opposto)";
+    D_ROTATE: "Rotate and save photo or video (Shift: the other way)", "Ruota e salva foto o video (Maiusc: verso opposto)";
     D_FULL: "Full screen (Esc to exit)", "Schermo intero (Esc per uscire)";
     D_INFO: "Information about the file", "Informazioni sul file";
     D_ALL: "Select all formats", "Seleziona tutti i formati";

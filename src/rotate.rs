@@ -1,11 +1,13 @@
-//! Salva una foto ruotata senza perdere qualità. Dove il formato lo prevede (JPEG, TIFF, HEIC, AVIF)
+//! Salva una foto o un video ruotati senza perdere qualità. Dove il formato lo prevede (JPEG, TIFF, HEIC, AVIF)
 //! cambia solo l'indicazione di orientamento; PNG e BMP, che non perdono nulla, si riscrivono.
 //! L'originale si sostituisce soltanto dopo aver riletto la copia e verificato che sia giusta.
+//! Nei video MP4 e MOV si riscrivono sul posto i pochi byte dell'orientamento: è immediato anche con file enormi.
 use crate::decode;
 use crate::image_data::ImageData;
 use crate::lang::{self as tx, Text};
 use crate::util::{create, wide};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::GENERIC_READ;
@@ -13,7 +15,12 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::FileSystem::*;
 
 pub fn supported(ext: &str) -> bool {
-    matches!(ext, "jpg" | "jpeg" | "jpe" | "jfif" | "tif" | "tiff" | "heic" | "heif" | "hif" | "avif" | "png" | "bmp" | "dib")
+    matches!(ext, "jpg" | "jpeg" | "jpe" | "jfif" | "tif" | "tiff" | "heic" | "heif" | "hif" | "avif" | "png" | "bmp" | "dib") || video(ext)
+}
+
+/// I video che dentro hanno un'indicazione di orientamento, quella scritta dai telefoni.
+pub fn video(ext: &str) -> bool {
+    matches!(ext, "mp4" | "m4v" | "mov" | "qt")
 }
 
 /// Orientamento EXIF dopo `turns` quarti di giro in senso orario.
@@ -37,6 +44,9 @@ pub fn rotate(path: &Path, ext: &str, turns: u8) -> Result<(), Text> {
     let turns = turns % 4;
     if turns == 0 {
         return Ok(());
+    }
+    if video(ext) {
+        return film(path, turns);
     }
     let tmp = temp_name(path);
     let r = write(path, ext, turns, &tmp).and_then(|_| check(path, &tmp, ext, turns)).and_then(|_| replace(path, &tmp));
@@ -424,6 +434,134 @@ fn add_irot(mut b: Vec<u8>, meta: (usize, usize), iprp: (usize, usize), ipco: (u
     Some(b)
 }
 
+// ---------------------------------------------------------------- MP4 e MOV
+
+type Matrix = [i32; 9];
+const ONE: i32 = 1 << 16;
+
+/// La matrice del video dopo `turns` quarti di giro in senso orario. `w` e `h` sono in sedicesimi binari, come nel file.
+fn matrix(m: Matrix, w: i32, h: i32, turns: u8) -> Option<Matrix> {
+    let [a, b, u, c, d, v, _, _, one] = m;
+    // Solo giri interi e specchi: con altro (ritagli, inclinazioni) non si tocca nulla.
+    let unit = |x: i32, y: i32| (x == 0 && y.abs() == ONE) || (y == 0 && x.abs() == ONE);
+    if !unit(a, b) || !unit(c, d) || !unit(a, c) || (u, v, one) != (0, 0, 1 << 30) || w <= 0 || h <= 0 {
+        return None;
+    }
+    let (a, b, c, d) = (0..turns % 4).fold((a, b, c, d), |(a, b, c, d), _| (-b, a, -d, c));
+    // Lo spostamento riporta l'immagine nell'angolo in alto a sinistra.
+    let back = |p: i32, q: i32| -((p.signum() * w).min(0) + (q.signum() * h).min(0));
+    Some([a, b, 0, c, d, 0, back(a, c), back(b, d), 1 << 30])
+}
+
+/// Un riquadro del file: tipo, inizio e fine del contenuto.
+fn next_box<F: Read + Seek>(f: &mut F, at: u64, end: u64) -> Option<([u8; 4], u64, u64)> {
+    let mut b = [0; 8];
+    f.seek(SeekFrom::Start(at)).ok()?;
+    f.read_exact(&mut b).ok()?;
+    let (mut size, mut head) = (u32::from_be_bytes(b[..4].try_into().unwrap()) as u64, 8);
+    let kind = b[4..].try_into().unwrap();
+    if size == 1 {
+        f.read_exact(&mut b).ok()?;
+        (size, head) = (u64::from_be_bytes(b), 16);
+    } else if size == 0 {
+        size = end - at;
+    }
+    (size >= head && size <= end - at).then_some((kind, at + head, at + size))
+}
+
+/// Dove sta la matrice di ogni traccia video, e come diventa.
+fn film_plan<F: Read + Seek>(f: &mut F, turns: u8) -> Option<Vec<(u64, [u8; 36], [u8; 36])>> {
+    let len = f.seek(SeekFrom::End(0)).ok()?;
+    let mut at = 0;
+    let (s, e) = loop {
+        let (k, s, e) = next_box(f, at, len)?;
+        if &k == b"moov" {
+            break (s, e);
+        }
+        at = e;
+    };
+    // L'indice sta in memoria senza problemi; se è enorme il file non è quello che sembra.
+    if e - s > 256 << 20 {
+        return None;
+    }
+    let mut b = vec![0; (e - s) as usize];
+    f.seek(SeekFrom::Start(s)).ok()?;
+    f.read_exact(&mut b).ok()?;
+    let read = |o: usize| -> Option<Matrix> {
+        let m = b.get(o..o + 36)?;
+        Some(std::array::from_fn(|i| i32::from_be_bytes(m[i * 4..i * 4 + 4].try_into().unwrap())))
+    };
+    // La versione 1 del riquadro ha date e durata più lunghe.
+    let long = |o: usize| b.get(o) == Some(&1);
+    let (mv, _) = *boxes(&b, 0, b.len(), b"mvhd").first()?;
+    if read(mv + if long(mv) { 48 } else { 36 })? != [ONE, 0, 0, 0, ONE, 0, 0, 0, 1 << 30] {
+        return None;
+    }
+    let mut v = vec![];
+    for (s0, e0) in boxes(&b, 0, b.len(), b"trak") {
+        let (ms, me) = *boxes(&b, s0, e0, b"mdia").first()?;
+        let (hs, he) = *boxes(&b, ms, me, b"hdlr").first()?;
+        if b[hs..he].get(8..12) != Some(b"vide") {
+            continue;
+        }
+        let (t, te) = *boxes(&b, s0, e0, b"tkhd").first()?;
+        let o = t + if long(t) { 52 } else { 40 };
+        if o + 44 > te {
+            return None;
+        }
+        let size = |o: usize| i32::from_be_bytes(b[o..o + 4].try_into().unwrap());
+        let new = matrix(read(o)?, size(o + 36), size(o + 40), turns)?;
+        let mut out = [0; 36];
+        for (i, x) in new.iter().enumerate() {
+            out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+        }
+        v.push((s + o as u64, b[o..o + 36].try_into().unwrap(), out));
+    }
+    (!v.is_empty()).then_some(v)
+}
+
+/// Scrive, rilegge, e se qualcosa non torna rimette i byte di prima.
+fn film_write<F: Read + Write + Seek>(f: &mut F, plan: &[(u64, [u8; 36], [u8; 36])]) -> std::io::Result<()> {
+    let mut put = |new: bool| {
+        for (at, a, b) in plan {
+            f.seek(SeekFrom::Start(*at))?;
+            f.write_all(if new { b } else { a })?;
+        }
+        f.flush()?;
+        for (at, a, b) in plan {
+            let mut x = [0; 36];
+            f.seek(SeekFrom::Start(*at))?;
+            f.read_exact(&mut x)?;
+            if x != *(if new { b } else { a }) {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        Ok(())
+    };
+    put(true).inspect_err(|_| {
+        let _ = put(false);
+    })
+}
+
+/// Il video può essere in riproduzione: si scrive senza fermarlo.
+fn film(path: &Path, turns: u8) -> Result<(), Text> {
+    let start = std::time::Instant::now();
+    let mut f = loop {
+        match std::fs::OpenOptions::new().read(true).write(true).share_mode(7).open(path) {
+            Ok(f) => break f,
+            Err(e) => {
+                let why = crate::fileops::explain(&e, tx::E_ROTATE);
+                if why != tx::E_IN_USE || start.elapsed() > std::time::Duration::from_secs(4) {
+                    return Err(why);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        }
+    };
+    let plan = film_plan(&mut f, turns).ok_or(tx::E_ROTATE_FORMAT)?;
+    film_write(&mut f, &plan).and_then(|_| f.sync_all()).map_err(|e| crate::fileops::explain(&e, tx::E_ROTATE))
+}
+
 // ---------------------------------------------------------------- PNG e BMP
 
 fn pixels(path: &Path, turns: u8, tmp: &Path) -> windows::core::Result<()> {
@@ -606,6 +744,43 @@ mod tests {
         assert!(heif(make(60), 1).is_none());
     }
 
+    /// Quattro giri riportano ogni byte com'era, e uno solo cambia la matrice e nient'altro.
+    #[test]
+    fn film_in_place() {
+        let bx = |k: &[u8], c: &[u8]| [&(c.len() as u32 + 8).to_be_bytes()[..], k, c].concat();
+        let mat = |m: Matrix| m.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        let id = mat([ONE, 0, 0, 0, ONE, 0, 0, 0, 1 << 30]);
+        let size = [(1920 * ONE).to_be_bytes(), (1080 * ONE).to_be_bytes()].concat();
+        let trak = |ver: u8, kind: &[u8]| {
+            let tkhd = bx(b"tkhd", &[vec![ver], vec![7; if ver == 1 { 51 } else { 39 }], id.clone(), size.clone()].concat());
+            bx(b"trak", &[tkhd, bx(b"mdia", &bx(b"hdlr", &[&[0; 8][..], kind, &[0; 12]].concat()))].concat())
+        };
+        for ver in [0, 1] {
+            let mvhd = bx(b"mvhd", &[vec![ver], vec![0; if ver == 1 { 47 } else { 35 }], id.clone(), vec![0; 28]].concat());
+            let moov = bx(b"moov", &[mvhd, trak(ver, b"soun"), trak(ver, b"vide")].concat());
+            // I dati prima dell'indice, con la misura lunga, come nei file molto grandi.
+            let mdat = [&1u32.to_be_bytes()[..], b"mdat", &20u64.to_be_bytes(), b"DATI"].concat();
+            let orig = [bx(b"ftyp", b"qt  "), mdat, moov].concat();
+            let mut f = std::io::Cursor::new(orig.clone());
+            let turn = |f: &mut std::io::Cursor<Vec<u8>>, t| {
+                let p = film_plan(f, t).unwrap();
+                assert_eq!(p.len(), 1);
+                film_write(f, &p).unwrap();
+                p[0]
+            };
+            let (at, _, new) = turn(&mut f, 1);
+            assert_eq!(new.to_vec(), mat([0, ONE, 0, -ONE, 0, 0, 1080 * ONE, 0, 1 << 30]));
+            let at = at as usize;
+            assert_eq!((&f.get_ref()[..at], &f.get_ref()[at + 36..]), (&orig[..at], &orig[at + 36..]));
+            let (_, _, half) = turn(&mut f, 1);
+            assert_eq!(half.to_vec(), mat([-ONE, 0, 0, 0, -ONE, 0, 1920 * ONE, 1080 * ONE, 1 << 30]));
+            turn(&mut f, 2);
+            assert_eq!(*f.get_ref(), orig);
+        }
+        assert!(film_plan(&mut std::io::Cursor::new(b"non sono un video".to_vec()), 1).is_none());
+        assert!(matrix([ONE / 2, 0, 0, 0, ONE, 0, 0, 0, 1 << 30], 9, 9, 1).is_none());
+    }
+
     /// Prova con i codec veri: i file si riscrivono, si rileggono e quattro giri riportano all'inizio.
     #[test]
     fn real_files() {
@@ -645,7 +820,6 @@ mod tests {
         }
         // Qualcuno sta ancora leggendo la foto: si aspetta che finisca, invece di rinunciare.
         let p = d.join("prova.jpg");
-        use std::os::windows::fs::OpenOptionsExt;
         let busy = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
         let t = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(400));

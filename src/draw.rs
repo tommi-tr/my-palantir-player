@@ -868,7 +868,8 @@ impl App {
     fn pixels(&self) -> Option<(u32, u32)> {
         let k = self.entry()?.kind;
         if let (Kind::Video, crate::media::Status::Ready(Some(d))) = (k, self.media_dims.get()) {
-            return Some(d);
+            // Già salvato girato: valgono le misure nuove, anche se la copia aperta ha le vecchie.
+            return Some(if self.saved_rot % 2 == 1 { (d.1, d.0) } else { d });
         }
         match &*self.slot()?.item {
             Item::Img { fw, fh, .. } if k == Kind::Image => Some((*fw, *fh)),

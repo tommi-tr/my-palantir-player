@@ -108,9 +108,10 @@ impl MfPlayer {
             let f: IMFMediaEngineClassFactory = crate::util::create(&CLSID_MFMediaEngineClassFactory)?;
             let eng: IMFMediaEngineEx = f.CreateInstance(0, &a)?.cast()?;
             let me = MfPlayer { eng, tex: None, soft: None, last: None, gpu, shown: (0, 0) };
+            // Lasciando scrivere gli altri, una rotazione si salva senza fermare il video.
             // Flusso aperto da noi: nei percorsi possono esserci '#', '%' e altri segni che un URL interpreta.
             let p = path.to_string_lossy();
-            let bs = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, PCWSTR(wide(&p).as_ptr()))?;
+            let bs = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_ALLOW_WRITE_SHARING, PCWSTR(wide(&p).as_ptr()))?;
             me.eng.SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC)?;
             me.eng.SetSourceFromByteStream(&bs, &BSTR::from(&*p))?;
             Ok(me)

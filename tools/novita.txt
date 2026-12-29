@@ -118,6 +118,79 @@ fatto
 wait 200
 atteso | rot 1 |
 shot @v08-solo-a-schermo.png
+# --- video: si salva senza fermarli, e riaperti sono già girati
+open @media/20 filmato #1.mp4
+ready
+key 20
+wait 700
+key 52
+fatto
+wait 200
+atteso | rot 1 |
+atteso Rotation saved
+atteso paused=false
+shot @v08b-video-ruotato.png
+open @media/03 trasparente.png
+ready
+open @media/20 filmato #1.mp4
+ready
+wait 300
+atteso | rot 0 |
+atteso Some((720, 1280))
+shot @v08c-video-riaperto.png
+key 5a ctrl
+fatto
+wait 200
+atteso | rot 3 |
+atteso Turned back
+key 71
+wait 300
+scrivi girato e rinominato.mp4
+fatto
+ready
+wait 300
+atteso | rot 0 |
+atteso Some((1280, 720))
+key 5a ctrl
+fatto
+ready
+open @media/21 iphone hevc.mov
+ready
+key 20
+wait 500
+key 52
+fatto
+atteso Rotation saved
+open @media/03 trasparente.png
+ready
+open @media/21 iphone hevc.mov
+ready
+wait 300
+atteso | rot 0 |
+atteso Some((720, 1280))
+key 5a ctrl
+fatto
+atteso Turned back
+open @media/22 verticale.mp4
+ready
+key 52
+key 5a ctrl
+wait 900
+atteso | rot 0 |
+key 52
+fatto
+open @media/03 trasparente.png
+ready
+open @media/22 verticale.mp4
+ready
+wait 300
+atteso Some((1280, 720))
+open @media/23 web.webm
+ready
+key 52
+wait 200
+atteso | rot 1 |
+atteso Rotated on screen only
 # --- cestino, anche con il file in uso
 open @media/06 immagine.bmp
 ready
