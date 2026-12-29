@@ -100,6 +100,38 @@ pub fn tick(hwnd: HWND) {
                 let _ = image::save_buffer(&arg, &px, i.w, i.h, image::ColorType::Rgba8);
             }
         }
+        "lingua" => { peek(|a| { a.set.lang = if arg == "it" { crate::lang::Lang::It } else { crate::lang::Lang::En }; a.relang() }); crate::window::redraw(hwnd); }
+        "scrivi" => crate::window::type_path(&arg),
+        // Attende che cestino, spostamenti e rotazioni siano finiti, e la cartella riletta.
+        "fatto" => if peek(|a| a.working()).unwrap_or(true) {
+            RUN.with(|r| { let mut r = r.borrow_mut(); let r = r.as_mut().unwrap(); r.at -= 1; r.until = Instant::now() + Duration::from_millis(20); });
+        },
+        // Controlla lo stato: la riga di stato deve contenere (o, con "non", non contenere) il testo.
+        "atteso" | "non" => {
+            let d = peek(|a| a.describe()).unwrap_or_default();
+            log(format!("{} {cmd} {arg:?}: {d}", if d.contains(&arg) == (cmd == "atteso") { "ok" } else { "ERRORE" }));
+        }
+        "apricon" => {
+            let r = peek(|a| {
+                let l = a.entry().and_then(|e| a.apps.get(&e.ext)).and_then(|x| x.as_ref()).and_then(|x| x.view.iter().chain(&x.edit).find(|i| i.name.to_lowercase().contains(&arg.to_lowercase())).cloned());
+                l.map(|l| { let s = format!("{:?}", l.launch); a.launch(l.launch, l.name); s })
+            });
+            log(format!("apro con {arg}: {:?}", r.flatten()));
+        }
+        "schermo" => {
+            crate::window::redraw(hwnd);
+            std::thread::sleep(Duration::from_millis(250));
+            if let Some(i) = crate::window::grab(hwnd) {
+                let mut px = i.px;
+                px.chunks_exact_mut(4).for_each(|p| { p.swap(0, 2); p[3] = 255 });
+                let _ = image::save_buffer(&arg, &px, i.w, i.h, image::ColorType::Rgba8);
+            }
+        }
+        // Le scritte che non stavano nel loro spazio, dall'ultima volta.
+        "tagli" => {
+            let v = peek(|a| std::mem::take(&mut a.g.cut)).unwrap_or_default();
+            for s in v { log(format!("TAGLIATA {arg}: {s}")); }
+        }
         "log" => log(format!("{arg} {}", peek(|a| a.describe()).unwrap_or("stato occupato".into()))),
         "mark" => RUN.with(|r| r.borrow_mut().as_mut().unwrap().t0 = Instant::now()),
         // Cerca, scarica e installa l'ultima versione pubblicata, come farebbe il pulsante "Aggiorna".
@@ -108,7 +140,7 @@ pub fn tick(hwnd: HWND) {
             let again = peek(|a| match a.upd.clone() {
                 Upd::Idle => { a.check_updates(false); true }
                 Upd::Available(r) => { a.install_update(r); true }
-                Upd::Failed(e) => { a.upd = Upd::Failed(format!("Aggiornamento fallito: {e}")); false }
+                Upd::Failed(e) => { a.upd = Upd::Failed(e); false }
                 Upd::Latest => false,
                 _ => true,
             }).unwrap_or(true);

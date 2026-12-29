@@ -1,3 +1,4 @@
+use crate::lang as tx;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::SystemTime;
 use windows::core::{Interface, PWSTR};
@@ -61,13 +62,13 @@ pub fn wake() {
 
 pub fn fmt_size(b: u64) -> String {
     let (v, u) = match b {
-        0..=1023 => return format!("{b} byte"),
+        0..=1023 => return format!("{b} {}", tx::bytes_unit(b)),
         1024..=1048575 => (b as f64 / 1024.0, "KB"),
         1048576..=1073741823 => (b as f64 / 1048576.0, "MB"),
         _ => (b as f64 / 1073741824.0, "GB"),
     };
     let s = if v >= 100.0 { format!("{v:.0}") } else if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") };
-    format!("{} {u}", s.replace('.', ","))
+    format!("{} {u}", tx::decimal(&s))
 }
 
 pub fn fmt_int(n: u64) -> String {
@@ -75,7 +76,7 @@ pub fn fmt_int(n: u64) -> String {
     let mut o = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
-            o.push('.');
+            o.push(tx::thousands());
         }
         o.push(c);
     }
@@ -103,7 +104,7 @@ pub fn fmt_date(t: SystemTime) -> String {
         if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut loc).is_err() {
             return String::new();
         }
-        format!("{:02}/{:02}/{} {:02}:{:02}", loc.wDay, loc.wMonth, loc.wYear, loc.wHour, loc.wMinute)
+        format!("{}, {:02}:{:02}", tx::date(loc.wDay, loc.wMonth, loc.wYear), loc.wHour, loc.wMinute)
     }
 }
 
@@ -112,9 +113,12 @@ mod tests {
     use super::*;
     #[test]
     fn formatting() {
+        let _g = tx::testing(tx::Lang::It);
         assert_eq!(fmt_size(500), "500 byte");
         assert_eq!(fmt_size(3_565_158), "3,40 MB");
         assert_eq!(fmt_int(1234567), "1.234.567");
+        tx::set(tx::Lang::En);
+        assert_eq!((fmt_size(500), fmt_size(3_565_158), fmt_int(1234567)), ("500 bytes".into(), "3.40 MB".into(), "1,234,567".into()));
         assert_eq!(fmt_time(187.9), "3:07");
         assert_eq!(fmt_time(3729.0), "1:02:09");
         assert_eq!(fmt_time(f64::NAN), "0:00");

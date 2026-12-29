@@ -25,6 +25,9 @@ pub const DIM: Color = rgba(0xf7f4ef, 0.64);
 pub const FAINT: Color = rgba(0xf7f4ef, 0.38);
 pub const HOVER: Color = rgba(0xb4c4ff, 0.10);
 
+/// Avvisi di errore: rosa caldo, leggibile sul blu notte.
+pub const ALERT: Color = rgb(0xff99a4);
+
 /// Dalla fiamma (0) al bagliore (1), passando per la brace.
 pub fn fire(t: f32) -> Color {
     if t < 0.5 { FLAME.mix(EMBER, t * 2.0) } else { EMBER.mix(GLOW, t * 2.0 - 1.0) }

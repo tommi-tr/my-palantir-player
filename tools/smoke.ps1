@@ -21,6 +21,12 @@ function Run($name, $file, $lines, $secs = 170) {
   if (-not $p.WaitForExit($secs * 1000)) { Write-Host "::error::$name non è terminato"; $p.Kill(); $script:male = 1 }
   if ($p.ExitCode) { $script:male = 1 }
   Write-Host "== $name (uscita $($p.ExitCode))"; Get-Content "$s.log"
+  # Le righe "atteso" e "non" degli script controllano lo stato del programma.
+  $bad = @(Get-Content "$s.log" | Select-String '^\[\d+\] ERRORE ')
+  if ($bad) { Write-Host "::error::$name`: $($bad.Count) controlli non superati"; $script:male = 1 }
+  $done = (Get-Content $s -Encoding utf8 | Select-String '^(atteso|non) ').Count
+  $seen = @(Get-Content "$s.log" | Select-String '^\[\d+\] (ok|ERRORE) (atteso|non) ').Count
+  if ($done -ne $seen) { Write-Host "::error::$name`: eseguiti $seen controlli su $done"; $script:male = 1 }
 }
 $files = Get-ChildItem $m -File | Sort-Object Name
 $lines = @('size 1280 800')
@@ -32,7 +38,17 @@ foreach ($f in $files) {
 $lines += 'quit'
 Run formati $files[0].FullName $lines
 $ui = (Get-Content tools/interfaccia.txt) -replace '@', "$out\"
-Run interfaccia $files[0].FullName $ui 60
+Run interfaccia $files[0].FullName $ui 90
+# Lingue, percorso, cestino, rotazioni salvate e "Apri con".
+Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
+Run novita $files[0].FullName ((Get-Content tools/novita.txt -Encoding utf8) -replace '@', "$out\") 240
+Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Format-Table Name, MainWindowTitle -AutoSize | Out-String | Write-Host
+if (Get-Process OpenWith -ErrorAction SilentlyContinue) { Write-Host '::error::"Apri con" ha aperto anche la finestra di Windows'; $male = 1 }
+if (-not (Get-Process mspaint -ErrorAction SilentlyContinue)) { Write-Host '::error::"Apri con" non ha avviato Paint'; $male = 1 }
+python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'$out\w12-apricon-schermo.png')"
+Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
+python -c "from PIL import Image; o = Image.open(r'$m\02 ruotata.jpeg').getexif().get(274); print('orientamento salvato chiudendo:', o); raise SystemExit(o != 3)"
+if ($LASTEXITCODE) { Write-Host '::error::rotazione persa chiudendo subito'; $male = 1 }
 # Le anteprime di Windows vivono in una finestra a parte: si fotografa lo schermo.
 Remove-Item Env:PALANTIR_SCRIPT
 $p = Start-Process $exe -ArgumentList "`"$m\47 ricco.rtf`"" -PassThru

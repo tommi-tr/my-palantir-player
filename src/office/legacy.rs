@@ -7,7 +7,7 @@ use crate::text::cp1252;
 const A4: (f32, f32) = (794.0, 1123.0);
 
 fn paginate(text: &str, size: f32, page: (f32, f32)) -> Result<Vec<DocPage>, String> {
-    let dw = dwrite().map_err(|e| e.to_string())?;
+    let dw = dwrite().map_err(|_| tx::E_DOC)?;
     let st = Style { size, ..Default::default() };
     let mut v = vec![];
     for (i, sec) in text.split('\u{c}').enumerate() {
@@ -37,11 +37,11 @@ fn u32_(b: &[u8], o: usize) -> Option<u32> {
 }
 
 pub(super) fn doc(path: &Path) -> Result<Vec<DocPage>, String> {
-    let bad = || "Documento Word non leggibile.".to_string();
+    let bad = || String::from(tx::E_DOC);
     let mut f = cfb::open(path).map_err(|_| bad())?;
     let w = stream(&mut f, "/WordDocument").ok_or_else(bad)?;
     if u16_(&w, 10).unwrap_or(0) & 0x100 != 0 {
-        return Err("Questo documento è protetto da password.".into());
+        return Err(tx::E_DOC_LOCKED.into());
     }
     let t = if u16_(&w, 10).unwrap_or(0) & 0x200 != 0 { "/1Table" } else { "/0Table" };
     let t = stream(&mut f, t).ok_or_else(bad)?;
@@ -49,9 +49,9 @@ pub(super) fn doc(path: &Path) -> Result<Vec<DocPage>, String> {
 }
 
 pub(super) fn rtf(path: &Path) -> Result<Vec<DocPage>, String> {
-    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    let b = std::fs::read(path).map_err(|_| tx::E_READ)?;
     if !b.starts_with(b"{\\rtf") {
-        return Err("Documento RTF non leggibile.".into());
+        return Err(tx::E_DOC.into());
     }
     paginate(&rtf_text(&b), 14.7, A4)
 }
@@ -194,14 +194,14 @@ fn doc_text(w: &[u8], t: &[u8]) -> Option<String> {
 }
 
 pub(super) fn ppt(path: &Path) -> Result<Vec<DocPage>, String> {
-    let bad = || "Presentazione non leggibile.".to_string();
+    let bad = || String::from(tx::E_SLIDES);
     let mut f = cfb::open(path).map_err(|_| bad())?;
     let b = stream(&mut f, "/PowerPoint Document").ok_or_else(bad)?;
     let mut slides: Vec<Vec<String>> = vec![];
     ppt_records(&b, 0, &mut slides);
     let t: Vec<String> = slides.iter().filter(|s| !s.is_empty()).map(|s| s.join("\n")).collect();
     if t.is_empty() {
-        return Err("Questa presentazione non contiene testo leggibile.".into());
+        return Err(tx::E_SLIDES_TEXT.into());
     }
     paginate(&t.join("\u{c}"), 22.0, (960.0, 720.0))
 }
@@ -240,8 +240,8 @@ fn ppt_records(mut b: &[u8], depth: u32, out: &mut Vec<Vec<String>>) {
 
 pub(super) fn open_document(path: &Path) -> Result<Vec<DocPage>, String> {
     let mut p = Pack::open(path)?;
-    let x = p.text("content.xml").ok_or("Documento non leggibile.")?;
-    let d = roxmltree::Document::parse(&x).map_err(|e| e.to_string())?;
+    let x = p.text("content.xml").ok_or(tx::E_DOC)?;
+    let d = roxmltree::Document::parse(&x).map_err(|_| tx::E_DOC)?;
     let mut s = String::new();
     let mut slides = 0;
     for n in d.descendants() {

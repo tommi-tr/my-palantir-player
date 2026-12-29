@@ -3,6 +3,7 @@ use crate::decode::{self, Max};
 use crate::folder::Entry;
 use crate::formats::Kind;
 use crate::image_data::ImageData;
+use crate::lang as tx;
 use crate::office::{self, DocPage};
 use crate::text::{self, TextDoc};
 use crate::util::{com_mta, wake};
@@ -92,7 +93,7 @@ impl Loader {
                     };
                     // Un decodificatore che va in errore non deve trascinare con sé il programma.
                     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&job, &tx)))
-                        .unwrap_or_else(|_| Err("Questo file è danneggiato e non può essere mostrato.".into()));
+                        .unwrap_or_else(|_| Err(tx::E_DAMAGED.into()));
                     s.queue.lock().unwrap().1.retain(|x| *x != (job.key.clone(), job.q));
                     if tx.send(Loaded { key: job.key, q: job.q, max: job.max, res }).is_err() {
                         return;
@@ -124,12 +125,12 @@ fn run(j: &Job, tx: &Sender<Loaded>) -> Result<Content, String> {
                 }
             }
             if j.key.page > 0 {
-                return decode::from_file_page(p, j.key.page, j.max).map(Content::Image).map_err(|e| e.message());
+                return decode::from_file_page(p, j.key.page, j.max).map(Content::Image).map_err(|_| tx::E_IMAGE.into());
             }
             decode::decode(p, &j.ext, j.max).map(Content::Image)
         }
         Kind::Video => {
-            decode::shell_image(p, 1024, true).map(Content::Image).map_err(|e| e.message())
+            decode::shell_image(p, 1024, true).map(Content::Image).map_err(|_| tx::E_NONE.into())
         }
         Kind::Audio => Ok(Content::Audio(audio(p))),
         Kind::Pdf => crate::pdf::page(p, j.key.page, j.max.unwrap_or((2560, 1440))).map(Content::Image),
@@ -137,7 +138,7 @@ fn run(j: &Job, tx: &Sender<Loaded>) -> Result<Content, String> {
         Kind::Office => office::load(p, &j.ext).map(|l| match l {
             office::Loaded::Pages(v) | office::Loaded::TextOnly(v) => Content::Doc(v),
         }),
-        Kind::Handler | Kind::Other => decode::shell_image(p, 256, false).map(Content::Image).map_err(|_| "Nessuna anteprima per questo tipo di file.".into()),
+        Kind::Handler | Kind::Other => decode::shell_image(p, 256, false).map(Content::Image).map_err(|_| tx::E_NONE.into()),
     }
 }
 

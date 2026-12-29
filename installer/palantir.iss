@@ -27,9 +27,28 @@ SolidCompression=yes
 ChangesAssociations=yes
 CloseApplications=force
 RestartApplications=no
+; La lingua è quella di Windows; si chiede solo se non è fra queste.
+ShowLanguageDialog=auto
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
+
+[CustomMessages]
+en.About=Universal viewer for images, videos, audio and documents
+it.About=Visualizzatore universale di immagini, video, audio e documenti
+en.SetDefault=Choose Palantir as the default program
+it.SetDefault=Scegli Palantir come programma predefinito
+en.KindImage=Image
+it.KindImage=Immagine
+en.KindVideo=Video
+it.KindVideo=Video
+en.KindAudio=Audio
+it.KindAudio=Audio
+en.KindDocument=Document
+it.KindDocument=Documento
+en.KindText=Text
+it.KindText=Testo
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
@@ -43,13 +62,13 @@ Name: "{autodesktop}\Palantir"; Filename: "{app}\palantir.exe"; Tasks: desktopic
 
 [Registry]
 Root: HKCU; Subkey: "Software\Palantir\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Palantir"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Palantir\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Visualizzatore universale di immagini, video, audio e documenti"
+Root: HKCU; Subkey: "Software\Palantir\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "{cm:About}"
 Root: HKCU; Subkey: "Software\Palantir\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\palantir.exe,0"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Palantir"; ValueData: "Software\Palantir\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\palantir.exe"; ValueType: string; ValueData: "{app}\palantir.exe"; Flags: uninsdeletekey
 
 [Run]
-Filename: "ms-settings:defaultapps?registeredAppUser=Palantir"; Description: "Scegli Palantir come programma predefinito"; Flags: postinstall skipifsilent shellexec nowait unchecked
+Filename: "ms-settings:defaultapps?registeredAppUser=Palantir"; Description: "{cm:SetDefault}"; Flags: postinstall skipifsilent shellexec nowait unchecked
 Filename: "{app}\palantir.exe"; Description: "{cm:LaunchProgram,Palantir}"; Flags: postinstall skipifsilent nowait
 Filename: "{app}\palantir.exe"; Flags: nowait; Check: Relaunch
 
@@ -72,11 +91,12 @@ begin
       Result := WizardSilent;
 end;
 
-procedure Group(Id, Title, List: String; Add: Boolean);
+procedure Group(Id, List: String; Add: Boolean);
 var
-  Ext, Cmd: String;
+  Title, Ext, Cmd: String;
   P: Integer;
 begin
+  Title := CustomMessage('Kind' + Id);
   Id := 'Palantir.' + Id;
   if Add then begin
     Cmd := '"' + ExpandConstant('{app}\palantir.exe') + '" "%1"';
@@ -103,11 +123,11 @@ end;
 
 procedure Associations(Add: Boolean);
 begin
-  Group('Image', 'Immagine', Images, Add);
-  Group('Video', 'Video', Videos, Add);
-  Group('Audio', 'Audio', Audios, Add);
-  Group('Document', 'Documento', Docs, Add);
-  Group('Text', 'Testo', Texts, Add);
+  Group('Image', Images, Add);
+  Group('Video', Videos, Add);
+  Group('Audio', Audios, Add);
+  Group('Document', Docs, Add);
+  Group('Text', Texts, Add);
   if not Add then
     RegDeleteKeyIncludingSubkeys(HKCU, Classes + 'Applications\palantir.exe');
 end;

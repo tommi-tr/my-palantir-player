@@ -2,11 +2,13 @@
 import base64, glob, io, sys
 from PIL import Image
 f = sorted(glob.glob(sys.argv[1] + "/*.png"))
-W, H, C, R = 640, 400, 3, 4
+W, H, C, R = 1000, 700, 2, 3
 for n in range(0, len(f), C * R):
     s = Image.new("RGB", (W * C, H * R))
     for i, p in enumerate(f[n:n + C * R]):
-        s.paste(Image.open(p).convert("RGB").resize((W, H), Image.LANCZOS), (i % C * W, i // C * H))
+        im = Image.open(p).convert("RGB")
+        im.thumbnail((W, H), Image.LANCZOS)
+        s.paste(im, (i % C * W, i // C * H))
     b = io.BytesIO()
     s.save(b, "JPEG", quality=72)
     t = base64.b64encode(b.getvalue()).decode()

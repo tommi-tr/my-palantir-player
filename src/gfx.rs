@@ -108,6 +108,9 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     formats: HashMap<(Family, Ts, Al, bool), IDWriteTextFormat>,
     families: [Vec<u16>; 3],
+    /// Scritte più larghe del loro spazio, per le prove automatiche.
+    #[cfg(feature = "testkit")]
+    pub cut: std::collections::BTreeSet<String>,
 }
 
 pub fn dwrite() -> Result<IDWriteFactory> {
@@ -186,7 +189,7 @@ impl Gfx {
                 pick_family(&dw, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]),
                 pick_family(&dw, &["Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New"]),
             ];
-            let mut g = Gfx { d3d, ctx, video, dc, dw, scale, size, hidden: Default::default(), swap, target: None, brush, formats: HashMap::new(), families };
+            let mut g = Gfx { d3d, ctx, video, dc, dw, scale, size, hidden: Default::default(), swap, target: None, brush, formats: HashMap::new(), families, #[cfg(feature = "testkit")] cut: Default::default() };
             g.make_target()?;
             Ok(g)
         }
@@ -378,6 +381,13 @@ impl Gfx {
 
     /// Una riga, centrata in verticale, con i puntini se non ci sta.
     pub fn text(&mut self, r: Rect, s: &str, ts: Ts, al: Al, c: Color) {
+        #[cfg(feature = "testkit")]
+        {
+            let w = self.measure(s, ts);
+            if w > r.w + 0.5 {
+                self.cut.insert(format!("{s:?} ({w:.0} su {:.0})", r.w));
+            }
+        }
         self.draw_text(Family::Ui, r, s, ts, al, false, c)
     }
 

@@ -1,4 +1,5 @@
 //! Preferenze dell'utente, salvate in %APPDATA%\Palantir\settings.json.
+use crate::lang::Lang;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -36,6 +37,7 @@ fn no_schema() -> u32 {
 pub struct Settings {
     #[serde(default = "no_schema")]
     schema: u32,
+    pub lang: Lang,
     pub wheel_step: u32,
     pub wrap: bool,
     pub sort: Sort,
@@ -44,6 +46,8 @@ pub struct Settings {
     pub show_other: bool,
     pub upscale: bool,
     pub keep_zoom: bool,
+    /// Una foto ruotata si salva ruotata.
+    pub save_rotation: bool,
     pub backdrop: Backdrop,
     pub tint: Tint,
     /// I video più grandi dello schermo si mostrano alla risoluzione dello schermo.
@@ -67,6 +71,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             schema: SCHEMA,
+            lang: Lang::En,
             wheel_step: 1,
             wrap: false,
             sort: Sort::Name,
@@ -75,6 +80,7 @@ impl Default for Settings {
             show_other: false,
             upscale: false,
             keep_zoom: false,
+            save_rotation: true,
             backdrop: Backdrop::Dark,
             tint: Tint::Fire,
             light_video: true,
@@ -137,6 +143,9 @@ mod tests {
         assert_eq!(Settings::parse(br#"{"wheel_step":5}"#).wheel_step, 5);
         assert_eq!(Settings::parse(br#"{"schema":2,"wheel_step":3}"#).wheel_step, 3);
         assert_eq!(Settings::parse(b"").wheel_step, 1);
+        // Chi aggiorna trova l'inglese; una scelta già fatta resta.
+        assert_eq!((s.lang, Settings::parse(br#"{"schema":2}"#).lang, s.save_rotation), (Lang::En, Lang::En, true));
+        assert_eq!(Settings::parse(br#"{"schema":2,"lang":"It"}"#).lang, Lang::It);
         let j = serde_json::to_vec(&s).unwrap();
         assert_eq!(Settings::parse(&j).schema, SCHEMA);
     }

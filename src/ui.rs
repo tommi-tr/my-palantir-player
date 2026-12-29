@@ -23,41 +23,73 @@ pub struct Ui {
     tip_at: Instant,
     dt: f32,
     last: Instant,
+    /// Pixel per unità, per allineare ciò che scorre.
+    scale: f32,
 }
 
-/// Scorrimento morbido: oltre i bordi cede un poco, come un elastico, e poi torna a posto.
+/// Scorrimento morbido. La posizione segue la meta come un corpo legato a una molla senza rimbalzi:
+/// velocità sempre continua, quindi niente scatti. Oltre i bordi resiste sempre di più, come un elastico,
+/// e quando la rotella si ferma torna da sé con una molla più dolce.
 #[derive(Clone, Copy, Default)]
 pub struct Scroll {
     pub pos: f32,
+    vel: f32,
     target: f32,
+    /// Quanto si è tirato oltre il bordo (con segno), prima della resistenza.
+    pull: f32,
+    /// Secondi dall'ultimo movimento della rotella.
+    still: f32,
     max: f32,
 }
 
 impl Scroll {
-    const GIVE: f32 = 48.0;
+    /// Il massimo che l'elastico può cedere.
+    const GIVE: f32 = 84.0;
+    /// Prontezza della molla che segue la rotella e di quella che riporta al bordo.
+    const FOLLOW: f32 = 24.0;
+    const RETURN: f32 = 11.0;
+    /// Pausa della rotella dopo la quale l'elastico torna.
+    const HOLD: f32 = 0.09;
 
     pub fn wheel(&mut self, d: f32) {
         if self.max <= 0.0 {
             return;
         }
-        let t = self.target + d;
-        let over = t - t.clamp(0.0, self.max);
-        self.target = t - over + (over * 0.3).clamp(-Self::GIVE, Self::GIVE);
+        self.still = 0.0;
+        if self.pull * d < 0.0 {
+            // Si torna indietro: l'elastico si molla subito.
+            self.pull = 0.0;
+        }
+        let edge = self.target.clamp(0.0, self.max);
+        let t = if self.pull != 0.0 { edge } else { edge + d };
+        let beyond = if self.pull != 0.0 { d } else { t - t.clamp(0.0, self.max) };
+        self.pull = (self.pull + beyond).clamp(-900.0, 900.0);
+        let give = Self::GIVE * (1.0 - (-self.pull.abs() / (Self::GIVE * 3.0)).exp()) * self.pull.signum();
+        self.target = t.clamp(0.0, self.max) + if self.pull != 0.0 { give } else { 0.0 };
     }
 
     /// Da chiamare a ogni fotogramma, prima di disegnare: dà la posizione da usare.
     pub fn step(&mut self, ui: &mut Ui) -> f32 {
         let rest = self.target.clamp(0.0, self.max);
-        self.target += (rest - self.target) * (1.0 - (-ui.dt * 14.0).exp());
-        if (self.target - rest).abs() < 0.3 {
+        self.still += ui.dt;
+        if self.still >= Self::HOLD || self.max <= 0.0 {
             self.target = rest;
+            self.pull = 0.0;
         }
-        self.pos += (self.target - self.pos) * (1.0 - (-ui.dt * 24.0).exp());
-        if (self.pos - self.target).abs() < 0.3 {
+        let back = self.target == rest && !(0.0..=self.max).contains(&self.pos);
+        let w = if back { Self::RETURN } else { Self::FOLLOW };
+        // Molla smorzata al punto giusto, risolta esattamente: vale per qualunque durata del fotogramma.
+        let (x, e) = (self.pos - self.target, (-w * ui.dt).exp());
+        let c = self.vel + w * x;
+        self.pos = self.target + (x + c * ui.dt) * e;
+        self.vel = (self.vel - w * c * ui.dt) * e;
+        if (self.pos - self.target).abs() < 0.2 && self.vel.abs() < 6.0 {
             self.pos = self.target;
+            self.vel = 0.0;
         }
         ui.animating |= self.pos != self.target || self.target != rest;
-        self.pos
+        // A pixel interi: le scritte si allineano da sole ai pixel, i riquadri no, e insieme tremerebbero.
+        (self.pos * ui.scale).round() / ui.scale
     }
 
     /// Dopo il disegno si conosce l'altezza vera del contenuto.
@@ -68,7 +100,10 @@ impl Scroll {
     /// Cursore laterale. `track` è la guida: la sua altezza è quella visibile.
     pub fn bar(&self, g: &Gfx, track: Rect) {
         if self.max > 0.0 {
+            // Contro il bordo il cursore si schiaccia, come il contenuto si tende.
+            let over = (self.pos - self.pos.clamp(0.0, self.max)).abs();
             let h = track.h * track.h / (track.h + self.max);
+            let h = (h - over * 0.6).max(track.w * 3.0).min(h);
             let y = track.y + (track.h - h) * (self.pos / self.max).clamp(0.0, 1.0);
             g.round(rect(track.x, y, track.w, h), track.w / 2.0, HOVER.a(2.6));
         }
@@ -95,6 +130,34 @@ mod tests {
             s.step(&mut ui);
         }
         assert_eq!(s.pos, 100.0);
+    }
+
+    /// Da un fotogramma all'altro la velocità non deve mai cambiare di colpo, nemmeno contro il bordo.
+    #[test]
+    fn scroll_never_jerks() {
+        let mut ui = Ui::new(EMBER);
+        ui.dt = 1.0 / 60.0;
+        let mut s = Scroll::default();
+        s.fit(600.0, 200.0);
+        let (mut last, mut speed, mut far) = (0.0, 0.0f32, 0.0f32);
+        for i in 0..240 {
+            if i < 40 && i % 5 == 0 {
+                s.wheel(72.0);
+            }
+            s.step(&mut ui);
+            let v = s.pos - last;
+            assert!((v - speed).abs() < 9.0, "scatto di {} al fotogramma {i}", v - speed);
+            (last, speed, far) = (s.pos, v, far.max(s.pos));
+        }
+        assert!(far > 420.0 && far < 400.0 + Scroll::GIVE, "{far}");
+        assert_eq!(s.pos, 400.0);
+        // Invertendo il verso si torna subito a scorrere.
+        s.wheel(72.0);
+        s.wheel(-72.0);
+        for _ in 0..60 {
+            s.step(&mut ui);
+        }
+        assert_eq!(s.pos, 328.0);
     }
 }
 
@@ -126,11 +189,14 @@ impl Ui {
             tip_at: Instant::now(),
             dt: 0.0,
             last: Instant::now(),
+            scale: 1.0,
         }
     }
 
-    pub fn begin(&mut self) {
-        self.dt = self.last.elapsed().as_secs_f32().min(0.05);
+    pub fn begin(&mut self, scale: f32) {
+        // Dopo una pausa il primo fotogramma parte piano: il tempo passato da fermi non conta.
+        self.dt = self.last.elapsed().as_secs_f32().min(if self.animating { 0.05 } else { 1.0 / 60.0 });
+        self.scale = scale;
         self.last = Instant::now();
         self.animating = false;
         self.layer = 0;

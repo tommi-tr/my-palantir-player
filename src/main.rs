@@ -4,17 +4,20 @@
 mod app;
 mod decode;
 mod draw;
+mod fileops;
 mod folder;
 mod formats;
 mod gfx;
 mod image_data;
 mod info;
+mod lang;
 mod loader;
 mod media;
 mod office;
 mod openwith;
 mod pdf;
 mod preview;
+mod rotate;
 mod settings;
 #[cfg(feature = "testkit")]
 mod testkit;
@@ -31,6 +34,8 @@ use loader::{Job, Key, Loader, Quality};
 use std::path::PathBuf;
 
 fn main() {
+    let set = settings::Settings::load();
+    lang::set(set.lang);
     let file = std::env::args_os().nth(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p));
     let screen = window::screen();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -42,10 +47,10 @@ fn main() {
         }
     }
     util::com_sta();
-    if let Err(e) = window::run(settings::Settings::load(), file, loader, rx, screen) {
+    if window::run(set, file, loader, rx, screen).is_err() {
         use windows::core::{w, PCWSTR};
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
-        let t = util::wide(&format!("Palantir non riesce ad avviarsi.\n\n{e}"));
+        let t = util::wide(&lang::E_START);
         unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), w!("Palantir"), MB_ICONERROR) };
     }
     // Uscita immediata: niente attese per thread che stanno ancora decodificando.

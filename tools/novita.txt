@@ -1,0 +1,302 @@
+# Lingue, percorso modificabile, cestino, rotazioni salvate, "Apri con". @ è la cartella delle prove.
+size 1000 700
+ready
+log inizio
+# --- rinominare, spostare, annullare
+open @media/02 ruotata.jpeg
+ready
+key 71
+wait 400
+schermo @v01-percorso.png
+scrivi rinominata
+fatto
+wait 200
+atteso \media\rinominata.jpeg |
+atteso Renamed
+shot @v02-rinominata.png
+key 5a ctrl
+fatto
+atteso \media\02 ruotata.jpeg |
+# mai sopra un altro file: il campo resta aperto e lo dice
+key 71
+wait 300
+scrivi 03 trasparente.png
+fatto
+wait 300
+atteso \media\02 ruotata.jpeg |
+schermo @v03-occupato.png
+scrivi a?b
+wait 300
+schermo @v04-nome-vietato.png
+# in un'altra cartella: si resta qui, sul file dopo
+scrivi @spostata.jpeg
+fatto
+non spostata
+non ruotata
+atteso \media\
+shot @v05-spostata.png
+key 5a ctrl
+fatto
+atteso \media\02 ruotata.jpeg |
+# --- rotazioni salvate, in ogni formato che le permette
+key 52
+fatto
+wait 200
+atteso di 1600x1200
+atteso | rot 0 |
+shot @v06-ruotata.png
+key 5a ctrl
+fatto
+atteso di 1200x1600
+key 52
+key 52
+key 52
+fatto
+atteso di 1600x1200
+key 5a ctrl
+fatto
+atteso di 1200x1600
+open @media/01 foto grande.jpg
+ready
+key 52
+fatto
+atteso di 4000x6000
+key 5a ctrl
+fatto
+atteso di 6000x4000
+open @media/03 trasparente.png
+ready
+key 52
+fatto
+atteso di 600x800
+shot @v07-png.png
+open @media/06 immagine.bmp
+ready
+key 52
+fatto
+atteso di 900x1600
+open @media/07 pagine.tiff
+ready
+key 52
+fatto
+atteso di 320x480 pag 3
+open @media/09 iphone.heic
+ready
+key 52
+fatto
+atteso di 3024x4032
+open @media/10 nuova.avif
+ready
+key 52
+fatto
+atteso di 1200x1600
+open @media/04 animata.gif
+ready
+key 52
+fatto
+wait 200
+atteso | rot 1 |
+shot @v08-solo-a-schermo.png
+# --- cestino, anche con il file in uso
+open @media/06 immagine.bmp
+ready
+key 2e
+fatto
+wait 200
+non 06 immagine
+atteso Recycle
+shot @v09-cestino.png
+key 5a ctrl
+fatto
+atteso 06 immagine.bmp
+atteso di 900x1600
+open @media/20 filmato #1.mp4
+ready
+key 20
+wait 700
+key 2e
+fatto
+non 20 filmato
+key 5a ctrl
+fatto
+ready
+atteso 20 filmato #1.mp4
+key 20
+wait 700
+key 71
+wait 300
+scrivi in uso.mp4
+fatto
+ready
+atteso \media\in uso.mp4 |
+key 5a ctrl
+fatto
+ready
+atteso 20 filmato #1.mp4
+open @media/21 iphone hevc.mov
+ready
+key 20
+wait 700
+key 2e
+fatto
+non 21 iphone
+key 5a ctrl
+fatto
+ready
+atteso 21 iphone
+open @media/40 documento.pdf
+ready
+key 2e
+fatto
+non 40 documento
+key 5a ctrl
+fatto
+ready
+atteso 40 documento.pdf
+open @media/47 ricco.rtf
+ready
+wait 800
+key 2e
+fatto
+non 47 ricco
+key 5a ctrl
+fatto
+atteso 47 ricco.rtf
+open @media/45 appunti.txt
+ready
+key 71
+wait 300
+scrivi note
+fatto
+atteso \media\note.txt |
+key 5a ctrl
+fatto
+atteso 45 appunti.txt
+# --- conteggio acceso ai due capi
+key 24
+ready
+wait 1600
+key 25
+wait 120
+shot @v10-primo-file.png
+wait 500
+shot @v11-primo-file-dopo.png
+key 23
+ready
+wait 1600
+key 27
+wait 120
+shot @v12-ultimo-file.png
+key 24
+ready
+key 46
+wait 1500
+key 25
+wait 120
+shot @v13-primo-schermo-intero.png
+key 46
+wait 500
+tagli inglese
+# --- il giro in italiano
+lingua it
+wait 300
+key 49
+wait 1200
+shot @w01-info-it.png
+move 60 22
+wait 900
+shot @w02-apricon-it.png
+key 1b
+move 700 550
+wait 300
+click 837 22
+wait 500
+shot @w03-impostazioni-it.png
+wheel -7
+wait 900
+shot @w04-impostazioni-it.png
+wheel -20
+wait 900
+shot @w05-impostazioni-it.png
+click 727 640
+wait 400
+shot @w06-scorciatoie-it.png
+wheel -20
+wait 900
+shot @w07-scorciatoie-it.png
+key 1b
+key 1b
+key 71
+wait 400
+schermo @w08-percorso-it.png
+scrivi @nessuna cartella\x.jpg
+wait 500
+schermo @w09-cartella-assente-it.png
+click 500 300
+wait 300
+open @media/26 quattro kappa.mp4
+ready
+wait 800
+shot @w10-video-it.png
+open @media/14 vuoto rotto.jpg
+ready
+wait 300
+shot @w11-rotta-it.png
+tagli italiano
+# --- lo stesso in inglese, con la lingua cambiata al volo
+lingua en
+wait 300
+shot @x01-rotta-en.png
+open @media/26 quattro kappa.mp4
+ready
+wait 800
+shot @x02-video-en.png
+click 837 22
+wait 500
+wheel -20
+wait 900
+click 727 640
+wait 300
+wheel -20
+wait 900
+shot @x03-scorciatoie-en.png
+key 1b
+key 1b
+# --- finestra piccola
+key 49
+size 560 380
+wait 400
+open @media/02 ruotata.jpeg
+ready
+wait 300
+shot @y01-piccola-en.png
+click 397 22
+wait 500
+shot @y02-piccola-impostazioni-en.png
+wheel -7
+wait 900
+shot @y03-piccola-impostazioni-en.png
+lingua it
+wait 300
+shot @y04-piccola-impostazioni-it.png
+key 1b
+wait 300
+shot @y05-piccola-it.png
+tagli finestra piccola
+size 1000 700
+# --- "Apri con" senza la finestra di Windows
+open @media/03 trasparente.png
+ready
+wait 1500
+log programmi
+apricon paint
+wait 4000
+apricon firefox
+wait 3000
+# --- la rotazione in attesa si salva anche chiudendo subito
+open @media/11 disegno.svg
+ready
+open @media/02 ruotata.jpeg
+ready
+key 52
+quit

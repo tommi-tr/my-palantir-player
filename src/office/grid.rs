@@ -9,7 +9,7 @@ const MAX_ROWS: usize = 8000;
 const MAX_COLS: usize = 60;
 
 pub(super) fn workbook(path: &Path) -> Result<Vec<DocPage>, String> {
-    let mut wb = calamine::open_workbook_auto(path).map_err(|_| "Il foglio è danneggiato o protetto da password.".to_string())?;
+    let mut wb = calamine::open_workbook_auto(path).map_err(|_| String::from(tx::E_SHEET_BAD))?;
     let mut pages = vec![];
     for name in wb.sheet_names() {
         let Ok(r) = wb.worksheet_range(&name) else { continue };
@@ -23,7 +23,7 @@ pub(super) fn workbook(path: &Path) -> Result<Vec<DocPage>, String> {
         sheet(&name, rows, &mut pages)?;
     }
     if pages.is_empty() {
-        return Err("Il foglio di calcolo è vuoto.".into());
+        return Err(tx::E_SHEET_EMPTY.into());
     }
     Ok(pages)
 }
@@ -34,23 +34,26 @@ fn cell(d: &Data) -> (String, bool) {
         Data::String(s) => (s.clone(), false),
         Data::Int(i) => (i.to_string(), true),
         Data::Float(f) => (number(*f), true),
-        Data::Bool(b) => ((if *b { "VERO" } else { "FALSO" }).into(), false),
+        Data::Bool(b) => ((if *b { tx::TRUE } else { tx::FALSE }).into(), false),
         Data::DateTime(t) => {
-            let s = t.as_datetime().map(|d| d.format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
-            (s.trim_end_matches(" 00:00").into(), true)
+            let s = t.as_datetime().map(|d| {
+                use chrono::{Datelike, Timelike};
+                let day = tx::date(d.day() as u16, d.month() as u16, d.year() as u16);
+                if (d.hour(), d.minute()) == (0, 0) { day } else { format!("{day} {:02}:{:02}", d.hour(), d.minute()) }
+            });
+            (s.unwrap_or_default(), true)
         }
         Data::DateTimeIso(s) | Data::DurationIso(s) => (s.clone(), true),
         Data::Error(e) => (e.to_string(), false),
     }
 }
 
-/// Massimo sei decimali, virgola italiana.
+/// Massimo sei decimali, con il segno della lingua scelta.
 fn number(f: f64) -> String {
     if f.abs() >= 1e15 || (f != 0.0 && f.abs() < 1e-6) {
-        return format!("{f:e}").replace('.', ",");
+        return tx::decimal(&format!("{f:e}"));
     }
-    let s = format!("{f:.6}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    tx::num(f, 6)
 }
 
 pub(super) fn csv(path: &Path) -> Result<Vec<DocPage>, String> {
@@ -108,7 +111,7 @@ fn col_name(mut i: usize) -> String {
 }
 
 fn sheet(name: &str, rows: Vec<Vec<(String, bool)>>, pages: &mut Vec<DocPage>) -> Result<(), String> {
-    let dw = dwrite().map_err(|e| e.to_string())?;
+    let dw = dwrite().map_err(|_| tx::E_DOC)?;
     let cols = rows.iter().map(|r| r.iter().rposition(|c| !c.0.is_empty()).map_or(0, |p| p + 1)).max().unwrap_or(0).clamp(1, MAX_COLS);
     let st = Style { font: "Segoe UI".into(), size: 12.5, color: 0x202020, ..Default::default() };
     let dim = Style { size: 11.0, color: 0x707070, ..st.clone() };
@@ -200,8 +203,11 @@ mod tests {
     #[test]
     fn names_and_numbers() {
         assert_eq!((col_name(0), col_name(25), col_name(26), col_name(701)), ("A".into(), "Z".into(), "AA".into(), "ZZ".into()));
+        let _g = tx::testing(tx::Lang::It);
         assert_eq!(number(1234.5), "1234,5");
         assert_eq!(number(10.0), "10");
         assert_eq!(number(0.1 + 0.2), "0,3");
+        tx::set(tx::Lang::En);
+        assert_eq!(number(1234.5), "1234.5");
     }
 }

@@ -92,5 +92,6 @@ wait 600
 shot @u8-schermo.png
 key 46
 wait 400
+tagli giro inglese
 log fine
 quit

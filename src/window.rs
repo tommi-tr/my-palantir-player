@@ -16,7 +16,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::Controls::{EM_LIMITTEXT, EM_SCROLLCARET, EM_SETSEL, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -25,7 +25,127 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+    static EDIT: RefCell<Option<Field>> = const { RefCell::new(None) };
     static PLACEMENT: RefCell<Option<WINDOWPLACEMENT>> = const { RefCell::new(None) };
+}
+
+/// Dal campo del percorso alla finestra: 1 = Invio, 0 = annulla.
+const WM_FIELD: u32 = WM_APP + 3;
+
+/// Il campo in cui si riscrive il percorso: quello di Windows, con selezione, appunti e tastiere di ogni lingua.
+struct Field {
+    wnd: HWND,
+    font: HFONT,
+    back: HBRUSH,
+    old: WNDPROC,
+    last: std::cell::Cell<(i32, i32, i32, i32)>,
+}
+
+fn colorref(c: Color) -> COLORREF {
+    let b = |v: f32| (v * 255.0).round() as u32;
+    COLORREF(b(c.0) | b(c.1) << 8 | b(c.2) << 16)
+}
+
+/// Dove va il campo dentro la cornice disegnata, in pixel.
+fn field_rect(a: &App) -> (i32, i32, i32, i32) {
+    let (r, k) = (a.path_rect.inset(7.0, 0.0), a.g.scale);
+    let h = (17.0 * k).round();
+    ((r.x * k).round() as i32, (r.cy() * k - h / 2.0).round() as i32, (r.w * k) as i32, h as i32)
+}
+
+impl Field {
+    unsafe fn open(parent: HWND, text: &str, at: (i32, i32, i32, i32), scale: f32) -> Result<Field> {
+        let t = wide(text);
+        let wnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            w!("EDIT"),
+            PCWSTR(t.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            at.0,
+            at.1,
+            at.2,
+            at.3,
+            Some(parent),
+            None,
+            None,
+            None,
+        )?;
+        let font = CreateFontW(
+            -(12.0 * scale).round() as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"),
+        );
+        SendMessageW(wnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
+        SendMessageW(wnd, EM_LIMITTEXT, Some(WPARAM(32000)), None);
+        let old = std::mem::transmute::<isize, WNDPROC>(SetWindowLongPtrW(wnd, GWLP_WNDPROC, field_proc as *const () as isize));
+        // Pronto per rinominare: selezionato il nome, non la cartella né l'estensione.
+        let n = |s: &str| s.encode_utf16().count();
+        let from = text.rfind('\\').map_or(0, |i| i + 1);
+        let to = text[from..].rfind('.').filter(|i| *i > 0).map_or(text.len(), |i| from + i);
+        SendMessageW(wnd, EM_SETSEL, Some(WPARAM(n(&text[..from]))), Some(LPARAM(n(&text[..to]) as isize)));
+        SendMessageW(wnd, EM_SCROLLCARET, None, None);
+        Ok(Field { wnd, font, back: CreateSolidBrush(colorref(crate::theme::NIGHT)), old, last: std::cell::Cell::new(at) })
+    }
+}
+
+impl Drop for Field {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.wnd);
+            let _ = DeleteObject(self.font.into());
+            let _ = DeleteObject(self.back.into());
+        }
+    }
+}
+
+unsafe extern "system" fn field_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let parent = GetParent(h).unwrap_or_default();
+    let tell = |v: usize| {
+        let _ = PostMessageW(Some(parent), WM_FIELD, WPARAM(v), LPARAM(0));
+    };
+    match m {
+        WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 => tell(1),
+        WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => tell(0),
+        WM_KEYDOWN if w.0 as u16 == b'A' as u16 && mods().0 => {
+            SendMessageW(h, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        // I caratteri di quei tasti farebbero solo un suono di errore.
+        WM_CHAR if matches!(w.0, 1 | 13 | 27) => {}
+        // La rotella cambierebbe file mentre si scrive.
+        WM_MOUSEWHEEL => {}
+        _ => {
+            if m == WM_KILLFOCUS && w.0 as isize == parent.0 as isize {
+                // Clic altrove nel programma. Passando a un'altra finestra invece il campo resta.
+                tell(0);
+            }
+            let old = EDIT.with(|e| e.try_borrow().ok().and_then(|e| e.as_ref().map(|f| f.old))).flatten();
+            return if old.is_some() { CallWindowProcW(old, h, m, w, l) } else { DefWindowProcW(h, m, w, l) };
+        }
+    }
+    LRESULT(0)
+}
+
+/// Allinea il campo allo stato: lo chiude se non si sta più scrivendo, altrimenti lo tiene al suo posto.
+fn sync_field(at: Option<(i32, i32, i32, i32)>) {
+    let gone = EDIT.with(|e| {
+        let mut e = e.borrow_mut();
+        match (at, e.as_ref()) {
+            (Some(r), Some(f)) => {
+                if f.last.replace(r) != r {
+                    unsafe {
+                        let _ = SetWindowPos(f.wnd, None, r.0, r.1, r.2, r.3, SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                None
+            }
+            _ => e.take(),
+        }
+    });
+    // Fuori dal prestito: distruggere una finestra manda altri messaggi.
+    drop(gone);
+}
+
+fn focus_field() -> bool {
+    let w = EDIT.with(|e| e.borrow().as_ref().map(|f| f.wnd));
+    w.is_some_and(|w| unsafe { SetFocus(Some(w)) }.is_ok())
 }
 
 /// Esegue `f` sullo stato, se in quel momento non è già in uso (messaggi annidati).
@@ -207,6 +327,11 @@ pub fn redraw(hwnd: HWND) {
         a.handler_on.then(|| (host_rect(a), a.menu.is_none() && a.modal == Modal::None))
     })
     .flatten();
+    if let Some(at) = with(|a| a.editing.as_ref().map(|_| field_rect(a))) {
+        if EDIT.with(|e| e.borrow().is_some()) {
+            sync_field(at);
+        }
+    }
     if let Some((r, on)) = host {
         HOST.with(|h| {
             if let Ok(h) = h.try_borrow() {
@@ -471,6 +596,37 @@ unsafe extern "system" fn proc(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return zero;
         }
         WM_WAKE => return zero,
+        WM_FIELD => {
+            if w.0 == 1 {
+                let t = EDIT.with(|e| e.borrow().as_ref().map(|f| f.wnd)).map(|h| {
+                    let mut b = vec![0u16; GetWindowTextLengthW(h).max(0) as usize + 1];
+                    let n = GetWindowTextW(h, &mut b) as usize;
+                    String::from_utf16_lossy(&b[..n])
+                });
+                if let Some(t) = t {
+                    with(|a| a.confirm_edit(t));
+                }
+            } else {
+                with(|a| a.close_edit());
+            }
+            if with(|a| a.editing.is_none()) == Some(true) {
+                // Prima il fuoco alla finestra, poi via il campo.
+                let _ = SetFocus(Some(hwnd));
+            }
+            redraw(hwnd);
+            return zero;
+        }
+        // Tornando da un'altra finestra si riprende a scrivere.
+        WM_SETFOCUS if with(|a| a.editing.is_some()) == Some(true) && focus_field() => return zero,
+        WM_CTLCOLOREDIT => {
+            let b = EDIT.with(|e| e.try_borrow().ok().and_then(|e| e.as_ref().map(|f| f.back)));
+            if let Some(b) = b {
+                let dc = HDC(w.0 as _);
+                SetTextColor(dc, colorref(crate::theme::TEXT));
+                SetBkColor(dc, colorref(crate::theme::NIGHT));
+                return LRESULT(b.0 as isize);
+            }
+        }
         WM_ACTION => {
             for a in with(|a| std::mem::take(&mut a.acts)).unwrap_or_default() {
                 perform(hwnd, a);
@@ -481,8 +637,14 @@ unsafe extern "system" fn proc(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLOSE => {
             save_state(hwnd);
             HOST.with(|h| h.take());
+            sync_field(None);
             // Prima si vede sparire la finestra, poi si smonta il resto.
             let _ = ShowWindow(hwnd, SW_HIDE);
+            // Una foto appena ruotata si salva; uno spostamento in corso arriva in fondo.
+            with(|a| {
+                a.save_rotation();
+                a.ops.finish();
+            });
             let _ = DestroyWindow(hwnd);
             return zero;
         }
@@ -530,6 +692,18 @@ fn perform(hwnd: HWND, a: Act) {
                 }
             }
             Act::OpenWithDialog(p) => crate::openwith::dialog(hwnd, &p),
+            Act::EditPath => {
+                sync_field(None);
+                // Un primo disegno, così la cornice ha la sua misura.
+                redraw(hwnd);
+                let Some(Some((t, at, k))) = with(|a| a.editing.as_ref().map(|e| (e.text.clone(), field_rect(a), a.g.scale))) else { return };
+                if let Ok(f) = Field::open(hwnd, &t, at, k) {
+                    EDIT.with(|e| *e.borrow_mut() = Some(f));
+                    focus_field();
+                } else {
+                    with(|a| a.close_edit());
+                }
+            }
             Act::DropHandler => {
                 HOST.with(|h| h.take());
             }
@@ -609,6 +783,39 @@ pub fn copy_file(hwnd: HWND, p: &Path) -> bool {
         let ok = SetClipboardData(15, Some(HANDLE(h.0))).is_ok();
         let _ = CloseClipboard();
         ok
+    }
+}
+
+/// Scrive nel campo del percorso e preme Invio, come farebbe l'utente.
+#[cfg(feature = "testkit")]
+pub fn type_path(text: &str) {
+    if let Some(h) = EDIT.with(|e| e.borrow().as_ref().map(|f| f.wnd)) {
+        let t = wide(text);
+        unsafe {
+            let _ = SetWindowTextW(h, PCWSTR(t.as_ptr()));
+            let _ = PostMessageW(Some(h), WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(0));
+        }
+    }
+}
+
+/// Fotografa lo schermo vero: il campo del percorso non fa parte del disegno del programma.
+#[cfg(feature = "testkit")]
+pub fn grab(hwnd: HWND) -> Option<crate::image_data::ImageData> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(hwnd, &mut r).ok()?;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let dc = GetDC(None);
+        let mem = CreateCompatibleDC(Some(dc));
+        let b = CreateCompatibleBitmap(dc, w, h);
+        let old = SelectObject(mem, b.into());
+        let ok = BitBlt(mem, 0, 0, w, h, Some(dc), r.left, r.top, SRCCOPY);
+        SelectObject(mem, old);
+        let i = ok.ok().and_then(|_| crate::decode::from_hbitmap(b).ok());
+        let _ = DeleteObject(b.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, dc);
+        i
     }
 }
 

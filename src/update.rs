@@ -1,4 +1,5 @@
 //! Aggiornamenti dalle Release di GitHub.
+use crate::lang::{self as tx, Lang, Text};
 use crate::util::wide;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
@@ -28,9 +29,12 @@ fn chk(h: *mut std::ffi::c_void) -> Result<Handle> {
     if h.is_null() { Err(Error::from_thread()) } else { Ok(Handle(h)) }
 }
 
+/// La pagina non esiste: non c'è ancora nessuna versione pubblicata.
+const MISSING: Text = tx::UP_TO_DATE;
+
 /// GET via HTTPS (segue i reindirizzamenti, usa il proxy di Windows).
-fn get(url: &str, max: usize, mut progress: impl FnMut(u64)) -> std::result::Result<Vec<u8>, String> {
-    let rest = url.strip_prefix("https://").ok_or("indirizzo non sicuro")?;
+fn get(url: &str, max: usize, mut progress: impl FnMut(u64)) -> std::result::Result<Vec<u8>, Text> {
+    let rest = url.strip_prefix("https://").ok_or(tx::U_REPLY)?;
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let (host, path) = (wide(host), wide(&format!("/{path}")));
     let mut go = || -> Result<(u32, Vec<u8>)> {
@@ -58,9 +62,9 @@ fn get(url: &str, max: usize, mut progress: impl FnMut(u64)) -> std::result::Res
     };
     match go() {
         Ok((200, b)) if b.len() <= max => Ok(b),
-        Ok((404, _)) => Err("404".into()),
-        Ok((c, _)) => Err(format!("GitHub ha risposto con errore {c}.")),
-        Err(e) => Err(format!("Connessione non riuscita. {}", e.message())),
+        Ok((404, _)) => Err(MISSING),
+        Ok(_) => Err(tx::U_REPLY),
+        Err(_) => Err(tx::U_NET),
     }
 }
 
@@ -88,12 +92,12 @@ fn read_release(json: &[u8]) -> Option<Release> {
 }
 
 /// None = siamo già all'ultima versione.
-pub fn check() -> std::result::Result<Option<Release>, String> {
+pub fn check() -> std::result::Result<Option<Release>, Text> {
     let b = match get(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 8 << 20, |_| {}) {
-        Err(e) if e == "404" => return Ok(None),
+        Err(e) if e == MISSING => return Ok(None),
         r => r?,
     };
-    let r = read_release(&b).ok_or("Risposta di GitHub non comprensibile.")?;
+    let r = read_release(&b).ok_or(tx::U_REPLY)?;
     #[cfg(feature = "testkit")]
     if let Ok(v) = std::env::var("PALANTIR_FINGI") {
         return Ok(newer(&r.version, &v).then_some(r));
@@ -102,20 +106,21 @@ pub fn check() -> std::result::Result<Option<Release>, String> {
 }
 
 /// Scarica l'installer, ne controlla l'impronta e lo avvia. Dopo, il programma deve chiudersi.
-pub fn install(r: &Release, progress: impl FnMut(u64)) -> std::result::Result<(), String> {
+pub fn install(r: &Release, progress: impl FnMut(u64)) -> std::result::Result<(), Text> {
     if r.sha256.len() != 64 {
-        return Err("La versione pubblicata non ha un'impronta di controllo.".into());
+        return Err(tx::U_NO_HASH);
     }
     let b = get(&r.url, 600 << 20, progress)?;
     let h: String = Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect();
     if h != r.sha256 {
-        return Err("Il file scaricato è danneggiato: aggiornamento annullato.".into());
+        return Err(tx::U_DAMAGED);
     }
     let dir = std::env::temp_dir().join(format!("Palantir-{}-{}", r.version, std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|_| tx::U_WRITE)?;
     let p: PathBuf = dir.join("Palantir-Setup.exe");
-    std::fs::write(&p, &b).map_err(|e| e.to_string())?;
-    std::process::Command::new(&p).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH"]).spawn().map_err(|e| e.to_string())?;
+    std::fs::write(&p, &b).map_err(|_| tx::U_WRITE)?;
+    let lang = if tx::now() == Lang::It { "/LANG=it" } else { "/LANG=en" };
+    std::process::Command::new(&p).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELAUNCH", lang]).spawn().map_err(|_| tx::U_WRITE)?;
     Ok(())
 }
 

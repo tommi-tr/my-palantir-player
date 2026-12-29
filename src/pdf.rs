@@ -1,6 +1,7 @@
 //! PDF con il motore integrato in Windows (lo stesso di Edge classico).
 use crate::decode;
 use crate::image_data::ImageData;
+use crate::lang as tx;
 use crate::util::{wide, Agile};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -27,15 +28,20 @@ fn open(path: &Path) -> Result<PdfDocument, String> {
     }
     .map_err(|e| {
         if e.code().0 as u32 & 0xffff == 0x52b {
-            "Questo PDF è protetto da password.\nAprilo con un altro programma da \"Apri con\".".to_string()
+            String::from(tx::E_PDF_LOCKED)
         } else {
-            format!("Impossibile leggere il PDF.\n{}", e.message())
+            tx::E_PDF.into()
         }
     })?;
     let mut v = OPEN.lock().unwrap();
     v.insert(0, (key, Agile(doc.clone())));
     v.truncate(4);
     Ok(doc)
+}
+
+/// Lascia il file, per poterlo rinominare o eliminare.
+pub fn close(path: &Path) {
+    OPEN.lock().unwrap().retain(|d| d.0 .0 != path);
 }
 
 /// Disegna una pagina in modo che riempia `max` (pixel).
@@ -64,5 +70,5 @@ pub fn page(path: &Path, page: u32, max: (u32, u32)) -> Result<ImageData, String
         (im.fw, im.fh, im.pages) = (sz.Width.round() as u32, sz.Height.round() as u32, pages);
         Ok(im)
     };
-    go().map_err(|e| format!("Impossibile disegnare la pagina.\n{}", e.message()))
+    go().map_err(|_| tx::E_PDF_PAGE.into())
 }

@@ -8,6 +8,7 @@ mod pptx;
 use std::sync::Mutex;
 use crate::gfx::{rect, Rect};
 use crate::image_data::ImageData;
+use crate::lang as tx;
 use crate::util::Agile;
 use std::io::Read;
 use std::path::Path;
@@ -67,7 +68,7 @@ pub fn load(path: &Path, ext: &str) -> Result<Loaded, String> {
         "doc" | "dot" => legacy::doc(path).map(Loaded::TextOnly),
         "ppt" | "pps" => legacy::ppt(path).map(Loaded::TextOnly),
         "rtf" => legacy::rtf(path).map(Loaded::TextOnly),
-        _ => Err("Formato non gestito".into()),
+        _ => Err(tx::E_NONE.into()),
     };
     match r {
         // Un file .doc può essere in realtà un .docx rinominato, e viceversa.
@@ -84,8 +85,8 @@ pub struct Pack(zip::ZipArchive<std::io::BufReader<std::fs::File>>);
 
 impl Pack {
     pub fn open(path: &Path) -> Result<Pack, String> {
-        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        zip::ZipArchive::new(std::io::BufReader::new(f)).map(Pack).map_err(|_| "Il documento è danneggiato o protetto da password.".into())
+        let f = std::fs::File::open(path).map_err(|_| tx::E_READ)?;
+        zip::ZipArchive::new(std::io::BufReader::new(f)).map(Pack).map_err(|_| tx::E_DOC_BAD.into())
     }
 
     pub fn bytes(&mut self, name: &str) -> Option<Vec<u8>> {

@@ -49,7 +49,7 @@ struct Ctx<'a> {
 }
 
 pub(super) fn load(path: &Path) -> Result<Vec<DocPage>, String> {
-    let bad = || "Documento Word non leggibile.".to_string();
+    let bad = || String::from(tx::E_DOC);
     let mut pack = Pack::open(path)?;
     let main = pack.rels("").into_iter().find(|r| r.1 == "officeDocument").map(|r| r.2).unwrap_or("word/document.xml".into());
     let xml = pack.text(&main).ok_or_else(bad)?;
@@ -105,7 +105,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<DocPage>, String> {
         b
     };
     let (head, foot) = (part("headerReference"), part("footerReference"));
-    let dw = dwrite().map_err(|e| e.to_string())?;
+    let dw = dwrite().map_err(|_| tx::E_DOC)?;
     let mut pages = flow(&dw, blocks, (pw, ph), m);
     for p in &mut pages {
         let (mut it, _) = stack(&dw, &head, w);

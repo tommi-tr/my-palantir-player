@@ -6,7 +6,7 @@ fn main() {
             .set_manifest_file("assets/palantir.manifest")
             .set("ProductName", "Palantir")
             .set("FileDescription", "Palantir")
-            .set_language(0x0410);
+            .set_language(0x0409);
         res.compile().expect("risorse di Windows");
     }
 }

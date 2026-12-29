@@ -8,7 +8,7 @@ const EMU: f32 = 96.0 / 914400.0;
 const PT: f32 = 96.0 / 72.0;
 
 pub(super) fn load(path: &Path) -> Result<Vec<DocPage>, String> {
-    let bad = || "Presentazione non leggibile.".to_string();
+    let bad = || String::from(tx::E_SLIDES);
     let mut pack = Pack::open(path)?;
     let main = pack.rels("").into_iter().find(|r| r.1 == "officeDocument").map(|r| r.2).unwrap_or("ppt/presentation.xml".into());
     let x = pack.text(&main).ok_or_else(bad)?;
@@ -16,7 +16,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<DocPage>, String> {
     let rels: HashMap<_, _> = pack.rels(&main).into_iter().map(|r| (r.0, r.2)).collect();
     let sz = kid(d.root_element(), "sldSz").ok_or_else(bad)?;
     let (w, h) = (num(sz, "cx").unwrap_or(12192000.0) * EMU, num(sz, "cy").unwrap_or(6858000.0) * EMU);
-    let dw = dwrite().map_err(|e| e.to_string())?;
+    let dw = dwrite().map_err(|_| tx::E_DOC)?;
     let ids: Vec<String> = kid(d.root_element(), "sldIdLst")
         .into_iter()
         .flat_map(|l| l.children())
@@ -30,7 +30,7 @@ pub(super) fn load(path: &Path) -> Result<Vec<DocPage>, String> {
         pages.push(slide(&mut pack, &dw, part, (w, h), &mut images).unwrap_or(DocPage { w, h, bg: 0xffffff, items: vec![] }));
     }
     if pages.is_empty() {
-        return Err("La presentazione è vuota.".into());
+        return Err(tx::E_SLIDES_EMPTY.into());
     }
     Ok(pages)
 }
@@ -321,10 +321,10 @@ impl Cx<'_> {
                 }
             }
         }
-        let what = if n.descendants().any(|x| x.tag_name().name() == "chart") { "Grafico" } else { "Oggetto" };
+        let what = if n.descendants().any(|x| x.tag_name().name() == "chart") { tx::CHART } else { tx::OBJECT };
         self.out.push(box_item(r, Some(0xf3f4f6), Some((0xc8ccd2, 1.0))));
         let mut t = Rich::default();
-        t.push(what, &Style { size: 20.0, color: 0x808890, ..Default::default() });
+        t.push(&what, &Style { size: 20.0, color: 0x808890, ..Default::default() });
         if let Some(l) = t.layout(self.dw, r.w, Align::Center, 1.0) {
             let h = metrics(&l).1;
             self.out.push(t.item(l, r.x, r.cy() - h / 2.0));

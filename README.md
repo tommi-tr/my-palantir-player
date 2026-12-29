@@ -2,7 +2,7 @@
 
 Visualizzatore universale per Windows 10/11, scritto in Rust: apri un file e scorri tutta la cartella
 senza mai chiudere la finestra. Immagini (anche RAW, HEIC, PSD, SVG), video, audio, PDF, Word, Excel,
-PowerPoint, testo.
+PowerPoint, testo. In inglese e in italiano: la lingua si sceglie nelle impostazioni.
 
 **[Scarica l'ultima versione](https://github.com/tommi-tr/my-palantir-player/releases/latest)**: `Palantir-Setup.exe` installa,
 `Palantir-portatile.exe` si usa senza installare.
@@ -19,6 +19,8 @@ Dentro il programma, `F1` mostra tutte le scorciatoie.
 | PDF | motore PDF di Windows (`pdf.rs`) |
 | Documenti | impaginazione propria (`office/`) o gestori di anteprima di Windows (`preview.rs`) |
 | Precaricamento | `loader.rs` |
+| Cestino, spostamenti, rotazioni salvate | `fileops.rs`, `rotate.rs` |
+| Testi nelle due lingue | `lang.rs` |
 
 Colori, forme e tono seguono [IDENTITA.html](IDENTITA.html), ricavata dall'icona (`theme.rs`).
 

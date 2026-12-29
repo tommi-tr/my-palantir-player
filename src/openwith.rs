@@ -2,6 +2,7 @@
 use crate::decode::{item_image, shell_image};
 use crate::formats::Kind;
 use crate::image_data::ImageData;
+use crate::lang as tx;
 use crate::util::{com_sta, create, take_pwstr, wide};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 #[derive(Clone, Debug)]
 pub enum Launch {
-    /// Programma registrato per l'estensione, riconosciuto dal nome.
+    /// Programma registrato per l'estensione che non è né un eseguibile né un'app dello Store.
     Handler { ext: String, name: String },
     Exe(PathBuf),
     /// App dello Store.
@@ -192,6 +193,24 @@ unsafe fn handlers(ext: &str, which: ASSOC_FILTER) -> Result<Vec<IAssocHandler>>
     Ok(v)
 }
 
+/// Il modo più diretto di aprire un programma. Passando dalle associazioni di Windows, la sua finestra
+/// "Come vuoi aprire questo file?" può comparire anche a scelta già fatta.
+fn direct(ext: &str, exe: &str, name: &str) -> Launch {
+    let p = Path::new(exe);
+    // Le app dello Store si avviano con la loro identità, non dal file che le contiene.
+    let store = exe.to_lowercase().contains("\\windowsapps\\");
+    if !store && p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_file() {
+        return Launch::Exe(p.into());
+    }
+    if exe.contains('!') {
+        return Launch::Package(exe.into());
+    }
+    match installed().iter().find(|a| a.id.contains('!') && a.name.eq_ignore_ascii_case(name)) {
+        Some(a) => Launch::Package(a.id.clone()),
+        None => Launch::Handler { ext: ext.into(), name: exe.into() },
+    }
+}
+
 /// Da chiamare su un thread proprio: la prima volta può richiedere qualche decimo di secondo.
 pub fn list(ext: &str, kind: Kind) -> Apps {
     com_sta();
@@ -211,7 +230,7 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
             let (mut loc, mut idx) = (PWSTR::null(), 0);
             let _ = h.GetIconLocation(&mut loc, &mut idx);
             let icon = icon_for(&exe, &take_pwstr(loc));
-            let item = AppItem { icon, launch: Launch::Handler { ext: ext.into(), name: exe.clone() }, name };
+            let item = AppItem { icon, launch: direct(ext, &exe, &name), name };
             if is_editor(&item.name, &exe, kind) { &mut out.edit } else { &mut out.view }.push(item);
         }
         for a in installed() {
@@ -243,7 +262,8 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
     out
 }
 
-pub fn launch(l: &Launch, file: &Path) -> std::result::Result<(), String> {
+/// Dice se il programma si è avviato.
+pub fn launch(l: &Launch, file: &Path) -> bool {
     com_sta();
     let p = wide(&file.to_string_lossy());
     let r: Result<()> = (|| unsafe {
@@ -276,7 +296,7 @@ pub fn launch(l: &Launch, file: &Path) -> std::result::Result<(), String> {
             }
         }
     })();
-    r.map_err(|e| e.message())
+    r.is_ok()
 }
 
 /// Finestra standard di Windows "Scegli un'app".
@@ -311,9 +331,10 @@ pub fn pick_file(owner: HWND) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog = create(&FileOpenDialog).ok()?;
         let f = wide(&crate::formats::open_filter());
+        let (all, any) = (wide(&tx::FILTER_ALL), wide(&tx::FILTER_ANY));
         let spec = [
-            Common::COMDLG_FILTERSPEC { pszName: windows::core::w!("Tutti i formati supportati"), pszSpec: PCWSTR(f.as_ptr()) },
-            Common::COMDLG_FILTERSPEC { pszName: windows::core::w!("Tutti i file"), pszSpec: windows::core::w!("*.*") },
+            Common::COMDLG_FILTERSPEC { pszName: PCWSTR(all.as_ptr()), pszSpec: PCWSTR(f.as_ptr()) },
+            Common::COMDLG_FILTERSPEC { pszName: PCWSTR(any.as_ptr()), pszSpec: windows::core::w!("*.*") },
         ];
         let _ = d.SetFileTypes(&spec);
         d.Show(Some(owner)).ok()?;
@@ -333,6 +354,13 @@ mod tests {
         assert!(!is_editor("1Password", "1Password.exe", Kind::Office));
         assert!(!is_editor("Google Chrome", "chrome.exe", Kind::Pdf));
         assert!(!is_editor("Paint", "mspaint.exe", Kind::Video));
+    }
+    #[test]
+    fn opens_programs_directly() {
+        let me = std::env::current_exe().unwrap();
+        assert!(matches!(direct("jpg", &me.to_string_lossy(), "Prova"), Launch::Exe(p) if p == me));
+        assert!(matches!(direct("jpg", "Microsoft.Paint_8wekyb3d8bbwe!App", "Paint"), Launch::Package(_)));
+        assert!(matches!(direct("jpg", "C:\\manca\\x.dll", "Programma mai visto"), Launch::Handler { .. }));
     }
     #[test]
     fn only_fitting_programs() {

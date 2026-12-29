@@ -1,9 +1,11 @@
 //! Stato del programma e tutto ciò che accade in risposta a tasti, mouse e caricamenti.
 use crate::decode::{self, Frame};
+use crate::fileops::{Done, Op, Ops};
 use crate::folder::{self, Entry, Watcher};
 use crate::formats::Kind;
 use crate::gfx::*;
 use crate::info::{self, Rows};
+use crate::lang::{self as tx, Text};
 use crate::loader::*;
 use crate::media::{self, Player, Status};
 use crate::office::DocPage;
@@ -32,6 +34,12 @@ pub const RATES: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Per quanto la barra in basso conserva i dati del file precedente, in attesa dei nuovi.
 pub const HOLD: Duration = Duration::from_millis(400);
 
+/// Quanto resta acceso il conteggio a inizio e fine elenco.
+pub const EDGE: f32 = 1.3;
+
+/// Attesa prima di salvare una rotazione: più pressioni di fila sono un salvataggio solo.
+const SAVE_ROTATION: Duration = Duration::from_millis(700);
+
 /// Operazioni che fanno girare altri messaggi di Windows: si eseguono a stato libero.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -43,6 +51,8 @@ pub enum Act {
     OpenWithDialog(PathBuf),
     ShowHandler(PathBuf, String),
     DropHandler,
+    /// Apre il campo del percorso, o lo riallinea allo stato.
+    EditPath,
 }
 
 pub enum Msg {
@@ -52,6 +62,23 @@ pub enum Msg {
     Info { key: Key, rows: Rows },
     Update(Upd),
     Toast(String),
+    Done(Done),
+}
+
+/// Il percorso in basso mentre lo si riscrive.
+pub struct Editing {
+    pub path: PathBuf,
+    pub text: String,
+    pub err: Option<Text>,
+}
+
+/// Ciò che Ctrl+Z può annullare.
+enum Undo {
+    /// Dov'è nel cestino, dov'era prima.
+    Trash(PathBuf, PathBuf),
+    /// Dov'è adesso, dov'era prima.
+    Move(PathBuf, PathBuf),
+    Rotate(PathBuf, String, u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +88,7 @@ pub enum Upd {
     Latest,
     Available(Release),
     Downloading(f32),
-    Failed(String),
+    Failed(Text),
     Installing,
 }
 
@@ -134,7 +161,7 @@ pub struct App {
     pub text_pos: (usize, f32),
     pub anim: Option<Anim>,
     pub media: Option<Box<dyn Player>>,
-    pub media_err: Option<String>,
+    pub media_err: Option<Text>,
     pub media_dims: std::cell::Cell<Status>,
     pub media_seen: bool,
     pub rate: f64,
@@ -193,11 +220,36 @@ pub struct App {
     settle: Option<Instant>,
     wheel: i32,
     refresh_at: Option<Instant>,
+    pub ops: Ops,
+    undo: Vec<Undo>,
+    /// Ctrl+Z premuto mentre l'operazione da annullare è ancora in corso.
+    undo_later: bool,
+    /// File in viaggio verso il cestino: non devono riapparire se nel frattempo si rilegge la cartella.
+    gone: HashSet<PathBuf>,
+    /// Il file su cui portarsi appena compare nell'elenco.
+    want: Option<PathBuf>,
+    /// Rotazione vista ma non ancora salvata: file, tipo, quarti di giro, da quando.
+    turning: Option<(PathBuf, String, i32, Instant)>,
+    /// Durante il cambio fra la foto ruotata a schermo e quella appena salvata, niente miniature provvisorie.
+    no_thumb: Option<Key>,
+    pub editing: Option<Editing>,
+    pub path_rect: Rect,
+    /// Punto a cui riprendere un video chiuso un attimo per rinominarlo.
+    resume: Option<f64>,
+}
+
+/// Un avviso lungo resta il tempo di leggerlo.
+pub fn toast_ms(s: &str) -> f32 {
+    1300.0 + s.chars().count().saturating_sub(18) as f32 * 45.0
 }
 
 impl App {
     pub fn new(hwnd: HWND, g: Gfx, set: Settings, win_accent: Color, loader: Loader, loaded: Receiver<Loaded>, screen: (u32, u32)) -> App {
         let (tx, rx) = channel();
+        let t = tx.clone();
+        let ops = Ops::new(move |d| {
+            let _ = t.send(Msg::Done(d));
+        });
         let icon = decode::from_memory(include_bytes!("../assets/palantir.png"), None, Some(1)).ok().and_then(|i| g.upload(&i).ok());
         let now = Instant::now();
         App {
@@ -271,6 +323,16 @@ impl App {
             settle: None,
             wheel: 0,
             refresh_at: None,
+            ops,
+            undo: vec![],
+            undo_later: false,
+            gone: HashSet::new(),
+            want: None,
+            turning: None,
+            no_thumb: None,
+            editing: None,
+            path_rect: Rect::default(),
+            resume: None,
         }
     }
 
@@ -297,6 +359,7 @@ impl App {
     // ------------------------------------------------------------ apertura e cartella
 
     pub fn open(&mut self, path: &Path) {
+        self.want = None;
         let path = std::path::absolute(path).unwrap_or(path.to_path_buf());
         self.off.clear();
         if path.is_dir() {
@@ -308,7 +371,7 @@ impl App {
             return;
         }
         let Some(e) = Entry::from_path(&path) else {
-            self.say("File non trovato");
+            self.say(tx::NOT_FOUND);
             return;
         };
         self.stop();
@@ -350,7 +413,8 @@ impl App {
         self.scan(self.entry().map(|e| e.path.clone()));
     }
 
-    fn set_entries(&mut self, v: Vec<Entry>) {
+    fn set_entries(&mut self, mut v: Vec<Entry>) {
+        v.retain(|e| !self.gone.contains(&e.path));
         let old = self.entry().map(|e| (e.path.clone(), e.mtime));
         let was = self.cur.unwrap_or(0);
         self.all = v;
@@ -358,6 +422,11 @@ impl App {
             Some((p, _)) => self.all.iter().position(|e| e.path == *p),
             None => None,
         };
+        // Un file appena ripristinato o spostato qui: ci si va, anche se il suo tipo era spento.
+        if let Some(i) = self.want.take().and_then(|w| self.all.iter().position(|e| e.path == w)) {
+            self.cur = Some(i);
+            self.off.remove(&self.all[i].label);
+        }
         let missing = self.cur.is_none();
         if missing && !self.all.is_empty() {
             self.cur = Some(was.min(self.all.len() - 1));
@@ -419,7 +488,7 @@ impl App {
     /// Solo foto e video; premuto di nuovo, torna tutto.
     pub fn toggle_media(&mut self) {
         if !self.labels.iter().any(|l| l.media) {
-            self.say("Qui non ci sono foto né video");
+            self.say(tx::NO_MEDIA_HERE);
         } else if self.only_media() {
             self.filter(|o, _| o.clear());
         } else {
@@ -481,6 +550,10 @@ impl App {
     }
 
     fn stop(&mut self) {
+        self.save_rotation();
+        self.editing = None;
+        self.no_thumb = None;
+        self.resume = None;
         self.media = None;
         self.media_err = None;
         self.media_dims.set(Status::Loading);
@@ -514,6 +587,10 @@ impl App {
         if self.set.info_open {
             self.load_info();
         }
+        self.title();
+    }
+
+    fn title(&self) {
         let t = self.entry().map(|e| format!("{} - Palantir", e.name)).unwrap_or("Palantir".into());
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(self.hwnd, windows::core::PCWSTR(wide(&t).as_ptr()));
@@ -558,7 +635,7 @@ impl App {
             }
             Err(_) => {
                 self.media = None;
-                self.media_err = Some("Windows non ha i codec per riprodurre questo file.".into());
+                self.media_err = Some(tx::E_CODEC);
             }
         }
     }
@@ -612,7 +689,7 @@ impl App {
     }
 
     fn receive(&mut self, l: Loaded) {
-        if l.q == Quality::Thumb && self.cache.contains_key(&l.key) {
+        if l.q == Quality::Thumb && (self.cache.contains_key(&l.key) || self.no_thumb.as_ref() == Some(&l.key)) {
             return;
         }
         if l.res.is_err() && l.q == Quality::Full {
@@ -627,7 +704,7 @@ impl App {
             Err(e) => (Item::Fail(e), 0),
             Ok(Content::Image(i)) => match self.g.upload(&i) {
                 Ok(bmp) => (Item::Img { bmp, w: i.w, h: i.h, fw: i.fw, fh: i.fh, pages: i.pages }, i.px.len()),
-                Err(e) => (Item::Fail(format!("Memoria video insufficiente. {}", e.message())), 0),
+                Err(_) => (Item::Fail(tx::E_VRAM.into()), 0),
             },
             Ok(Content::Doc(pages)) => (Item::Doc { pages, imgs: Default::default() }, 8 << 20),
             Ok(Content::Text(t)) => {
@@ -770,6 +847,7 @@ impl App {
                     self.upd = u;
                 }
                 Msg::Toast(s) => self.say(s),
+                Msg::Done(d) => self.done(d),
             }
         }
         if self.refresh_at.take().is_some() {
@@ -779,6 +857,9 @@ impl App {
             self.settle = None;
             self.settled();
             dirty = true;
+        }
+        if self.turning.as_ref().is_some_and(|t| t.3.elapsed() >= SAVE_ROTATION) {
+            self.save_rotation();
         }
         dirty |= self.tick_media();
         dirty |= self.tick_anim();
@@ -799,7 +880,7 @@ impl App {
                 self.start_media(true);
             } else if !audio_only {
                 self.media = None;
-                self.media_err = Some("Windows non ha i codec per riprodurre questo file.".into());
+                self.media_err = Some(tx::E_CODEC);
             } else {
                 self.media_seen = true;
             }
@@ -807,11 +888,16 @@ impl App {
         }
         if bad && st == Status::Failed {
             self.media = None;
-            self.media_err = Some("Questo file è danneggiato o usa un formato che non riconosco.".into());
+            self.media_err = Some(tx::E_MEDIA);
             return true;
         }
         let playing = !m.paused() && !m.ended();
         let first = matches!(st, Status::Ready(_)) && !self.media_seen;
+        if first {
+            if let Some(t) = self.resume.take() {
+                m.seek(t);
+            }
+        }
         self.media_seen |= first;
         playing || first || st == Status::Loading
     }
@@ -857,8 +943,11 @@ impl App {
                 at(a.next.max(now + Duration::from_millis(if a.bmp.is_none() { 8 } else { 2 })));
             }
         }
-        if let Some((_, t0)) = &self.toast {
-            at(*t0 + Duration::from_millis(1300));
+        if let Some((s, t0)) = &self.toast {
+            at(*t0 + Duration::from_millis(toast_ms(s) as u64));
+        }
+        if let Some(t) = &self.turning {
+            at(t.3 + SAVE_ROTATION);
         }
         if let Some((_, _, t0)) = &self.stale {
             at(*t0 + Duration::from_millis(260));
@@ -870,7 +959,7 @@ impl App {
             at((self.info_at + Self::INFO_WAIT).max(now + Duration::from_millis(50)));
         }
         if let Some(t0) = self.edge {
-            at(t0 + Duration::from_millis(700));
+            at(t0 + Duration::from_secs_f32(EDGE));
         }
         if self.nav_at.elapsed() < HOLD {
             at(self.nav_at + HOLD);
@@ -929,7 +1018,7 @@ impl App {
         if let Some(m) = &mut self.media {
             m.volume(self.set.volume, muted);
         }
-        self.say(if muted { "Audio disattivato".into() } else { format!("Volume {}%", (self.set.volume * 100.0).round()) });
+        self.say(if muted { tx::MUTED.into() } else { tx::VOLUME.with(&[&(self.set.volume * 100.0).round().to_string()]) });
     }
 
     pub fn set_rate(&mut self, r: f64) {
@@ -937,7 +1026,7 @@ impl App {
         if let Some(m) = &mut self.media {
             m.rate(r);
         }
-        self.say(format!("Velocità {}×", r.to_string().replace('.', ",")));
+        self.say(tx::SPEED.with(&[&tx::num(r, 2)]));
     }
 
     fn rate_step(&mut self, d: i32) {
@@ -1098,6 +1187,13 @@ impl App {
 
     pub fn rotate(&mut self, d: i32) {
         self.view = View { rot: (self.view.rot as i32 + d).rem_euclid(4) as u8, ..Default::default() };
+        let Some(e) = self.entry().filter(|e| e.kind == Kind::Image && self.set.save_rotation) else { return };
+        if !crate::rotate::supported(&e.ext) {
+            self.say(tx::E_ROTATE_FORMAT);
+            return;
+        }
+        let n = self.turning.as_ref().filter(|t| t.0 == e.path).map_or(0, |t| t.2) + d;
+        self.turning = Some((e.path.clone(), e.ext.clone(), n, Instant::now()));
     }
 
     pub fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
@@ -1221,6 +1317,9 @@ impl App {
                 self.keys_scroll = Scroll::default();
             }
             0x74 => self.rescan(),
+            0x71 => self.edit_path(),
+            0x2e if !ctrl && !shift => self.trash(),
+            k if ctrl && k == c('Z') => self.undo(),
             k if ctrl && k == c('O') => self.act(Act::OpenDialog),
             k if ctrl && k == c('C') => self.copy(),
             k if ctrl && k == c('E') => self.reveal(),
@@ -1251,13 +1350,13 @@ impl App {
         if let Some(m) = &mut self.media {
             m.looping(on);
         }
-        self.say(if on { "Ripetizione attiva" } else { "Ripetizione disattivata" });
+        self.say(if on { tx::LOOP_ON } else { tx::LOOP_OFF });
     }
 
     pub fn copy(&mut self) {
         if let Some(e) = self.entry() {
             let ok = crate::window::copy_file(self.hwnd, &e.path);
-            self.say(if ok { "File copiato" } else { "Copia non riuscita" });
+            self.say(if ok { tx::COPIED } else { tx::COPY_FAILED });
         }
     }
 
@@ -1274,13 +1373,299 @@ impl App {
             m.pause();
         }
         self.menu = None;
-        self.say(format!("Apro con {name}…"));
+        self.say(tx::OPENING.with(&[&name]));
         std::thread::spawn(move || {
-            if let Err(e) = openwith::launch(&l, &p) {
-                let _ = tx.send(Msg::Toast(format!("{name} non si è avviato. {e}")));
+            if !openwith::launch(&l, &p) {
+                let _ = tx.send(Msg::Toast(tx::OPEN_FAILED.with(&[&name])));
                 wake();
             }
         });
+    }
+
+    // ------------------------------------------------------------ operazioni sui file
+
+    /// Lascia il file corrente, così lo si può spostare; ciò che si vede resta.
+    fn release(&mut self) {
+        let Some(e) = self.entry() else { return };
+        let (path, playable) = (e.path.clone(), matches!(e.kind, Kind::Video | Kind::Audio));
+        crate::pdf::close(&path);
+        if playable {
+            let (at, on) = self.media.as_ref().map_or((0.0, false), |m| (m.pos(), !m.paused() && !m.ended()));
+            self.media = None;
+            self.media_seen = false;
+            self.media_dims.set(Status::Loading);
+            self.settle = None;
+            self.resume = (at > 0.0).then_some(at);
+            self.started = on;
+        }
+        if self.handler_on {
+            self.handler_on = false;
+            self.act(Act::DropHandler);
+        }
+    }
+
+    /// Dopo `release`: rimette in funzione ciò che era stato chiuso.
+    fn reopen(&mut self) {
+        if let Some(e) = self.entry() {
+            if matches!(e.kind, Kind::Video | Kind::Audio) || self.uses_handler(e) {
+                self.settle = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Toglie un file dall'elenco; se era quello mostrato passa al successivo.
+    fn forget(&mut self, path: &Path) {
+        let Some(i) = self.all.iter().position(|e| e.path == path) else { return };
+        let here = self.cur == Some(i);
+        let place = self.position();
+        if here {
+            self.stop();
+            self.stale = None;
+        }
+        self.all.remove(i);
+        self.cur = self.cur.filter(|_| !here).map(|c| if c > i { c - 1 } else { c });
+        self.relist();
+        if here {
+            self.cur = place.and_then(|p| self.vis.get(p)).or(self.vis.last()).copied();
+            self.arrive();
+        } else {
+            self.schedule();
+        }
+    }
+
+    pub fn trash(&mut self) {
+        let Some(p) = self.entry().map(|e| e.path.clone()) else { return };
+        // Una rotazione in attesa si salva prima: la coda rispetta l'ordine.
+        self.save_rotation();
+        self.release();
+        self.gone.insert(p.clone());
+        self.forget(&p);
+        self.ops.send(Op::Trash(p), false);
+    }
+
+    pub fn undo(&mut self) {
+        if let Some((_, _, n, _)) = self.turning.take() {
+            // Non ancora salvata: basta tornare com'era.
+            self.view = View { rot: (self.view.rot as i32 - n).rem_euclid(4) as u8, ..Default::default() };
+            return;
+        }
+        if self.ops.busy() {
+            self.undo_later = true;
+            return;
+        }
+        match self.undo.pop() {
+            None => self.say(tx::NOTHING_TO_UNDO),
+            Some(Undo::Trash(bin, to)) => self.ops.send(Op::Restore(bin, to), true),
+            Some(Undo::Move(from, to)) => {
+                if self.entry().is_some_and(|e| e.path == from) {
+                    self.release();
+                }
+                self.ops.send(Op::Move { from, to: to.to_string_lossy().into_owned() }, true);
+            }
+            Some(Undo::Rotate(path, ext, turns)) => {
+                if self.entry().is_some_and(|e| e.path == path) {
+                    self.view = View { rot: (self.view.rot + turns) % 4, ..Default::default() };
+                }
+                self.ops.send(Op::Rotate { path, ext, turns }, true);
+            }
+        }
+    }
+
+    pub fn edit_path(&mut self) {
+        if let Some(e) = self.entry() {
+            self.editing = Some(Editing { path: e.path.clone(), text: e.path.to_string_lossy().into_owned(), err: None });
+            self.menu = None;
+            self.act(Act::EditPath);
+        }
+    }
+
+    pub fn close_edit(&mut self) {
+        self.editing = None;
+    }
+
+    /// Invio nel campo del percorso.
+    pub fn confirm_edit(&mut self, text: String) {
+        let Some(ed) = self.editing.take() else { return };
+        if text == ed.path.to_string_lossy() {
+            return;
+        }
+        match crate::fileops::target(&ed.path, &text) {
+            Err(e) => self.editing = Some(Editing { path: ed.path, text, err: Some(e) }),
+            Ok(p) if p == ed.path => {}
+            Ok(_) => {
+                self.save_rotation();
+                self.release();
+                self.ops.send(Op::Move { from: ed.path, to: text }, false);
+            }
+        }
+    }
+
+    pub fn save_rotation(&mut self) {
+        let Some((path, ext, n, _)) = self.turning.take() else { return };
+        let turns = n.rem_euclid(4) as u8;
+        if turns != 0 {
+            self.ops.send(Op::Rotate { path, ext, turns }, false);
+        }
+    }
+
+    fn done(&mut self, d: Done) {
+        let undo = d.undo;
+        match (d.op, d.res) {
+            (Op::Trash(p), Ok(bin)) => {
+                self.gone.remove(&p);
+                self.undo.push(Undo::Trash(bin, p));
+                self.say(tx::TRASHED);
+            }
+            (Op::Trash(p), Err(e)) => {
+                self.gone.remove(&p);
+                self.want = Some(p);
+                self.say(e);
+            }
+            (Op::Restore(_, _), Ok(p)) => {
+                self.say(tx::RESTORED);
+                self.visit(p);
+            }
+            (Op::Restore(bin, p), Err(e)) => {
+                // Se il motivo si può rimuovere (posto occupato, disco pieno), si potrà riprovare.
+                if e != tx::E_BIN_EMPTIED {
+                    self.undo.push(Undo::Trash(bin, p));
+                }
+                self.say(e);
+            }
+            (Op::Move { from, .. }, Ok(to)) => {
+                if from == to {
+                    self.reopen();
+                } else {
+                    self.moved(&from, &to, undo);
+                }
+            }
+            (Op::Move { from, to }, Err(e)) => {
+                self.reopen();
+                // Il campo si riapre com'era scritto, con il motivo accanto.
+                if !undo && self.entry().is_some_and(|x| x.path == from) {
+                    self.editing = Some(Editing { path: from, text: to, err: Some(e) });
+                    self.act(Act::EditPath);
+                } else {
+                    self.say(e);
+                }
+            }
+            (Op::Rotate { path, ext, turns }, Ok(_)) => {
+                self.rotated(&path, turns);
+                if undo {
+                    self.say(tx::ROTATION_UNDONE);
+                } else {
+                    self.undo.push(Undo::Rotate(path, ext, 4 - turns));
+                    self.say(tx::ROTATION_SAVED);
+                }
+            }
+            (Op::Rotate { .. }, Err(e)) => self.say(e),
+        }
+        if self.undo.len() > 200 {
+            self.undo.remove(0);
+        }
+        self.rescan();
+        if std::mem::take(&mut self.undo_later) {
+            self.undo();
+        }
+    }
+
+    /// Mostra un file che è appena tornato al suo posto.
+    fn visit(&mut self, p: PathBuf) {
+        if p.parent() == self.dir.as_deref() {
+            self.want = Some(p);
+        } else {
+            self.open(&p);
+        }
+    }
+
+    fn moved(&mut self, from: &Path, to: &Path, undo: bool) {
+        let same_dir = from.parent() == to.parent();
+        self.say(match (undo, same_dir) {
+            (true, _) => tx::MOVED_BACK.into(),
+            (_, true) => tx::RENAMED.into(),
+            _ => tx::MOVED.with(&[&to.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()]),
+        });
+        if !undo {
+            self.undo.push(Undo::Move(to.into(), from.into()));
+        }
+        if !same_dir {
+            self.forget(from);
+            if undo {
+                self.visit(to.into());
+            }
+            return;
+        }
+        let Some(i) = self.all.iter().position(|e| e.path == from) else {
+            if undo {
+                self.visit(to.into());
+            }
+            return;
+        };
+        let Some(e) = Entry::from_path(to) else { return };
+        // Ciò che era già pronto resta valido: cambia solo il nome.
+        if e.kind == self.all[i].kind {
+            for k in self.cache.keys().filter(|k| k.path == from).cloned().collect::<Vec<_>>() {
+                let s = self.cache.remove(&k).unwrap();
+                self.cache.insert(Key { path: to.into(), mtime: e.mtime, page: k.page }, s);
+            }
+        }
+        for k in self.infos.keys().filter(|k| k.path == from).cloned().collect::<Vec<_>>() {
+            let r = self.infos.remove(&k).unwrap();
+            self.infos.insert(Key { path: to.into(), mtime: e.mtime, page: k.page }, r);
+        }
+        let here = self.cur == Some(i);
+        self.off.remove(&e.label);
+        self.all[i] = e;
+        self.relist();
+        if here {
+            self.title();
+            self.reopen();
+            self.schedule();
+        } else if undo {
+            self.want = Some(to.into());
+        }
+    }
+
+    /// La foto sul disco ora è girata: si passa a quella senza che a schermo si noti.
+    fn rotated(&mut self, path: &Path, turns: u8) {
+        let Some(i) = self.all.iter().position(|e| e.path == path) else { return };
+        let Some(e) = Entry::from_path(path) else { return };
+        let old = self.all[i].mtime;
+        self.cache.retain(|k, s| k.path != path || (self.cur == Some(i) && s.q != Quality::Thumb));
+        if self.cur == Some(i) && e.mtime != old {
+            if let Some(s) = self.slot().filter(|s| matches!(*s.item, Item::Img { .. })) {
+                self.stale = Some((s.item.clone(), self.view, Instant::now() + Duration::from_secs(8)));
+            }
+            self.anim = None;
+            self.view.rot = (self.view.rot + 4 - turns) % 4;
+            self.all[i] = e;
+            self.no_thumb = self.key();
+            self.nav_at = Instant::now();
+            self.cache.retain(|k, _| k.path != path);
+            self.schedule();
+            if self.set.info_open {
+                self.load_info();
+            }
+        } else {
+            self.all[i] = e;
+        }
+    }
+
+    /// Cambia lingua subito: ciò che era già scritto nell'altra si rifà.
+    pub fn relang(&mut self) {
+        tx::set(self.set.lang);
+        self.infos.clear();
+        self.panel = None;
+        self.held.clear();
+        self.toast = None;
+        if matches!(self.upd, Upd::Failed(_)) {
+            self.upd = Upd::Idle;
+        }
+        self.cache.retain(|_, s| !matches!(*s.item, Item::Fail(_) | Item::Doc { .. }));
+        self.schedule();
+        if self.set.info_open {
+            self.load_info();
+        }
     }
 
     pub fn check_updates(&mut self, quiet: bool) {
@@ -1343,6 +1728,11 @@ impl App {
     }
 
     #[cfg(feature = "testkit")]
+    pub fn working(&self) -> bool {
+        self.ops.busy() || self.scanning || self.turning.is_some() || self.refresh_at.is_some() || self.slot().is_none() && self.entry().is_some()
+    }
+
+    #[cfg(feature = "testkit")]
     pub fn describe(&self) -> String {
         let it = match self.slot().map(|s| (&*s.item, s.q)) {
             None => "in caricamento".into(),
@@ -1358,8 +1748,10 @@ impl App {
             format!(" | vedi [{}] modifica [{}]", f(&a.view), f(&a.edit))
         });
         format!(
-            "{} | {it}{}{} | {:?}/{} rotella {} volume {:.2} velocità {} info {} zoom {:.2} anim={} err={:?} labels={:?}",
-            self.entry().map(|e| e.name.as_str()).unwrap_or("-"),
+            "{} | rot {} | avviso {:?} | {it}{}{} | {:?}/{} rotella {} volume {:.2} velocità {} info {} zoom {:.2} anim={} err={:?} labels={:?}",
+            self.entry().map(|e| e.path.to_string_lossy().into_owned()).unwrap_or("-".into()),
+            self.view.rot,
+            self.toast.as_ref().map(|t| &t.0),
             m.unwrap_or_default(),
             ow.unwrap_or_default(),
             self.position().map(|p| p + 1),
@@ -1370,7 +1762,7 @@ impl App {
             self.panel.as_ref().map_or(0, |p| p.1.len()),
             self.view.zoom,
             self.anim.as_ref().is_some_and(|a| a.bmp.is_some()),
-            self.media_err,
+            self.media_err.map(|e| e.s()),
             self.labels.iter().map(|l| format!("{}{}:{}", if self.off.contains(&l.name) { "-" } else { "" }, l.name, l.count)).collect::<Vec<_>>(),
         )
     }

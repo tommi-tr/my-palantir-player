@@ -2,6 +2,7 @@
 //! poi quelli in Rust per ciò che Windows non conosce.
 use crate::formats::RAW;
 use crate::image_data::{fit, ImageData};
+use crate::lang as tx;
 use crate::util::{create, wide};
 use std::path::Path;
 use windows::core::{w, Interface, Result, GUID, PCWSTR};
@@ -33,7 +34,7 @@ pub fn decode(path: &Path, ext: &str, max: Max) -> Res {
     let bytes = || std::fs::read(path).map_err(err);
     let r = match ext {
         "heic" | "heif" | "hif" | "avif" => bytes().and_then(|b| heif(&b, max)),
-        "svg" | "svgz" => return svg(&bytes()?, path, max),
+        "svg" | "svgz" => return svg(&bytes().map_err(|_| tx::E_READ)?, path, max),
         "psd" | "psb" => bytes().and_then(|b| psd(&b)).and_then(|i| shrink(i, max)),
         e if RAW.contains(&e) => raw(path, max),
         "tga" | "hdr" | "exr" | "qoi" | "ff" | "pbm" | "pgm" | "ppm" | "pnm" | "pam" => rust_image(path, max),
@@ -43,7 +44,7 @@ pub fn decode(path: &Path, ext: &str, max: Max) -> Res {
     r.or_else(|_| from_file(path, max).map_err(err))
         .or_else(|_| rust_image(path, max))
         // Ultima spiaggia: la miniatura di Esplora file, se un altro programma la sa creare.
-        .or_else(|_| shell_image(path, 1024, true).map_err(|_| "Questa immagine è danneggiata o usa un formato che non riconosco.".into()))
+        .or_else(|_| shell_image(path, 1024, true).map_err(|_| tx::E_IMAGE.into()))
 }
 
 unsafe fn orientation(f: &IWICBitmapFrameDecode) -> u16 {
@@ -243,12 +244,12 @@ fn svg(b: &[u8], path: &Path, max: Max) -> Res {
             })
             .clone();
     }
-    let t = usvg::Tree::from_data(b, &opt).map_err(|e| format!("SVG non valido: {e}"))?;
+    let t = usvg::Tree::from_data(b, &opt).map_err(|_| tx::E_SVG)?;
     let (w, h) = (t.size().width(), t.size().height());
     let m = max.unwrap_or((8192, 8192));
     let k = (m.0 as f32 / w).min(m.1 as f32 / h);
     let (tw, th) = (((w * k).round() as u32).clamp(1, 16384), ((h * k).round() as u32).clamp(1, 16384));
-    let mut pm = tiny_skia::Pixmap::new(tw, th).ok_or("SVG troppo grande")?;
+    let mut pm = tiny_skia::Pixmap::new(tw, th).ok_or(tx::E_SVG)?;
     resvg::render(&t, tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
     let mut px = pm.take();
     px.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
@@ -318,7 +319,7 @@ fn raw(path: &Path, max: Max) -> Res {
         Some((s, ..)) => from_file(path, max)
             .or_else(|_| from_memory(&b[s..], max, Some(tiff_orientation(&b).unwrap_or(1))))
             .map_err(err),
-        None => Err("nessuna anteprima".into()),
+        None => Err(String::new()),
     }
 }
 
@@ -326,7 +327,7 @@ fn raw(path: &Path, max: Max) -> Res {
 
 /// Legge l'immagine unita che Photoshop salva in fondo al file.
 fn psd(b: &[u8]) -> Res {
-    let bad = || "PSD non valido".to_string();
+    let bad = String::new;
     let u16_ = |o: usize| b.get(o..o + 2).map(|x| u16::from_be_bytes([x[0], x[1]])).ok_or_else(bad);
     let u32_ = |o: usize| b.get(o..o + 4).map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]])).ok_or_else(bad);
     if b.get(..4) != Some(b"8BPS") {
@@ -338,10 +339,10 @@ fn psd(b: &[u8]) -> Res {
         1 | 2 | 8 => 1,
         3 => 3,
         4 => 4,
-        _ => return Err("modalità colore non gestita".into()),
+        _ => return Err(bad()),
     };
     if !(depth == 8 || depth == 16) || ch < need || w == 0 || h == 0 || w * h > 1 << 29 {
-        return Err("profondità non gestita".into());
+        return Err(bad());
     }
     let mut o = 26;
     let pal_len = u32_(o)? as usize;
@@ -394,7 +395,7 @@ fn psd(b: &[u8]) -> Res {
                 }
             }
         }
-        _ => return Err("compressione non gestita".into()),
+        _ => return Err(bad()),
     }
     let mut px = Vec::with_capacity(w * h * 4);
     for i in 0..w * h {

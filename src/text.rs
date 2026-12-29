@@ -12,10 +12,10 @@ const MAX: u64 = 24 << 20;
 const MAX_LINE: usize = 1500;
 
 pub fn load(path: &Path) -> Result<TextDoc, String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let f = std::fs::File::open(path).map_err(|_| crate::lang::E_READ)?;
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut b = Vec::with_capacity(len.min(MAX) as usize);
-    f.take(MAX).read_to_end(&mut b).map_err(|e| e.to_string())?;
+    f.take(MAX).read_to_end(&mut b).map_err(|_| crate::lang::E_READ)?;
     let (s, encoding) = decode(&b);
     Ok(TextDoc { lines: split(&s), encoding, truncated: len > MAX })
 }
