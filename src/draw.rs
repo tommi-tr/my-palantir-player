@@ -742,8 +742,9 @@ impl App {
         ]
         .map(|(s, v, extra)| (self.g.measure(&s, SMALL) + extra + 22.0, v, extra));
         // In una finestra stretta il percorso conta più di posizione, peso e durata, in quest'ordine.
+        // Mentre lo si riscrive prende tutto il posto.
         for i in [0, 1, 3, 2] {
-            if cols.iter().map(|c| c.0).sum::<f32>() > x - 200.0 {
+            if self.editing.is_some() || cols.iter().map(|c| c.0).sum::<f32>() > x - 200.0 {
                 cols[i].0 = 0.0;
             }
         }

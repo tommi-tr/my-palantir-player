@@ -280,7 +280,133 @@ fn heif(mut b: Vec<u8>, turns: u8) -> Option<Vec<u8>> {
             b[*s] = (b[*s] & !3) | ((b[*s] & 3) + 4 - turns) % 4;
         }
     }
-    (!rot.is_empty()).then_some(b)
+    if rot.is_empty() { add_irot(b, meta, iprp, ipco, turns) } else { Some(b) }
+}
+
+/// Le foto mai girate possono non avere "irot": lo si aggiunge all'immagine principale e alle sue miniature.
+/// Il file si allunga di qualche byte, perciò si spostano anche gli indirizzi dei dati (iloc).
+fn add_irot(mut b: Vec<u8>, meta: (usize, usize), iprp: (usize, usize), ipco: (usize, usize), turns: u8) -> Option<Vec<u8>> {
+    let num = |b: &[u8], o: usize, n: usize| b.get(o..o + n).map(|x| x.iter().fold(0u64, |a, c| a << 8 | *c as u64));
+    let put = |b: &mut [u8], o: usize, n: usize, v: u64| {
+        let ok = n == 8 || v >> (n * 8) == 0;
+        b[o..o + n].copy_from_slice(&v.to_be_bytes()[8 - n..]);
+        ok.then_some(())
+    };
+    let one = |kind| {
+        let v = boxes(&b, meta.0 + 4, meta.1, kind);
+        (v.len() == 1).then(|| v[0])
+    };
+    // Con una sequenza video dentro ci sarebbero altri indirizzi: meglio non toccare nulla.
+    if !boxes(&b, 0, b.len(), b"moov").is_empty() {
+        return None;
+    }
+    let (pitm, iloc) = (one(b"pitm")?, one(b"iloc")?);
+    let ipma = match boxes(&b, iprp.0, iprp.1, b"ipma")[..] {
+        [x] => x,
+        _ => return None,
+    };
+    // Tutti i riquadri da allungare devono avere la misura scritta nel modo normale.
+    for r in [meta, iprp, ipco, ipma] {
+        if num(&b, r.0 - 8, 4)? != (r.1 - r.0 + 8) as u64 {
+            return None;
+        }
+    }
+    let main = num(&b, pitm.0 + 4, if b[pitm.0] == 0 { 2 } else { 4 })?;
+    let mut items = vec![main];
+    if let Some(r) = one(b"iref") {
+        let n = if b[r.0] == 0 { 2 } else { 4 };
+        for (s, e) in boxes(&b, r.0 + 4, r.1, b"thmb") {
+            if (0..num(&b, s + n, 2)? as usize).any(|i| s + (i + 2) * n + 2 <= e && num(&b, s + n + 2 + i * n, n) == Some(main)) {
+                items.push(num(&b, s, n)?);
+            }
+        }
+    }
+    let mut index = 1;
+    let mut p = ipco.0;
+    while p < ipco.1 {
+        p += (num(&b, p, 4)? as usize).max(8);
+        index += 1;
+    }
+    let wide = b[ipma.0 + 3] & 1 == 1;
+    if p != ipco.1 || index > if wide { 0x7fff } else { 0x7f } {
+        return None;
+    }
+    // Associazioni: dove aggiungere, e la nuova voce ("essenziale": chi non la capisce non deve ignorarla).
+    let n = if b[ipma.0] == 0 { 2 } else { 4 };
+    let entry = if wide { (0x8000 | index as u16).to_be_bytes().to_vec() } else { vec![0x80 | index as u8] };
+    let mut inserts = vec![(ipco.1, vec![0, 0, 0, 9, b'i', b'r', b'o', b't', (4 - turns) % 4])];
+    let mut p = ipma.0 + 8;
+    for _ in 0..num(&b, ipma.0 + 4, 4)? {
+        let (item, c) = (num(&b, p, n)?, num(&b, p + n, 1)?);
+        let end = p + n + 1 + c as usize * entry.len();
+        if end > ipma.1 {
+            return None;
+        }
+        if items.contains(&item) {
+            put(&mut b, p + n, 1, c + 1)?;
+            inserts.push((end, entry.clone()));
+        }
+        p = end;
+    }
+    if inserts.len() != items.len() + 1 {
+        return None;
+    }
+    let grown = (inserts.len() - 1) * entry.len();
+    let all = (grown + 9) as u64;
+    // Indirizzi dei dati.
+    let ver = b[iloc.0];
+    let (a, c) = (b[iloc.0 + 4], b[iloc.0 + 5]);
+    let (os, ls, bs, is) = ((a >> 4) as usize, (a & 15) as usize, (c >> 4) as usize, if ver == 0 { 0 } else { (c & 15) as usize });
+    if ver > 2 || [os, ls, bs, is].iter().any(|x| ![0, 4, 8].contains(x)) {
+        return None;
+    }
+    let w = if ver < 2 { 2 } else { 4 };
+    let mut p = iloc.0 + 6 + w;
+    for _ in 0..num(&b, iloc.0 + 6, w)? {
+        p += w;
+        let method = if ver == 0 { 0 } else { p += 2; num(&b, p - 2, 2)? & 15 };
+        let other = num(&b, p, 2)? != 0;
+        p += 2;
+        let at = p;
+        let base = num(&b, at, bs)?;
+        p += bs;
+        let count = num(&b, p, 2)?;
+        p += 2;
+        // Il metodo 1 conta dall'inizio di "idat": lì non cambia niente.
+        let moves = method == 0 && !other;
+        if moves && base > 0 {
+            if base < meta.1 as u64 {
+                return None;
+            }
+            put(&mut b, at, bs, base + all)?;
+        }
+        for _ in 0..count {
+            p += is;
+            let o = num(&b, p, os)?;
+            if moves && base == 0 {
+                if os == 0 {
+                    return None;
+                }
+                if o >= meta.1 as u64 {
+                    put(&mut b, p, os, o + all)?;
+                } else if o + 1 > (meta.0 as u64) {
+                    return None;
+                }
+            }
+            p += os + ls;
+        }
+    }
+    if p > iloc.1 {
+        return None;
+    }
+    for (r, d) in [(meta, all), (iprp, all), (ipco, 9), (ipma, grown as u64)] {
+        put(&mut b, r.0 - 8, 4, (r.1 - r.0 + 8) as u64 + d)?;
+    }
+    inserts.sort_by_key(|x| std::cmp::Reverse(x.0));
+    for (at, v) in inserts {
+        b.splice(at..at, v);
+    }
+    Some(b)
 }
 
 // ---------------------------------------------------------------- PNG e BMP
@@ -430,6 +556,39 @@ mod tests {
         assert_eq!((one.len(), one[one.len() - 1]), (f.len(), 3));
         assert_eq!(heif(one, 3).unwrap(), f);
         assert!(heif(bx(b"ftyp", b"heic"), 1).is_none());
+    }
+
+    /// Una foto senza "irot": si aggiunge, e i dati si trovano ancora dove dice l'indice.
+    #[test]
+    fn heif_without_angle() {
+        let bx = |k: &[u8], c: &[u8]| [&(c.len() as u32 + 8).to_be_bytes()[..], k, c].concat();
+        let make = |at: u32| {
+            let pitm = bx(b"pitm", &[0, 0, 0, 0, 0, 1]);
+            // Due immagini: la prima è la principale, la seconda la sua miniatura.
+            let item = |id: u8, o: u32| [&[0, id, 0, 0, 0, 1][..], &o.to_be_bytes(), &[0, 0, 0, 4]].concat();
+            let iloc = bx(b"iloc", &[&[0, 0, 0, 0, 0x44, 0, 0, 2][..], &item(1, at), &item(2, at + 4)].concat());
+            let iref = bx(b"iref", &[&[0; 4][..], &bx(b"thmb", &[0, 2, 0, 1, 0, 1])].concat());
+            let ipma = bx(b"ipma", &[0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 1, 0x81, 0, 2, 1, 0x81]);
+            let iprp = bx(b"iprp", &[bx(b"ipco", &bx(b"ispe", &[0; 12])), ipma].concat());
+            let meta = bx(b"meta", &[vec![0; 4], pitm, iloc, iref, iprp].concat());
+            [bx(b"ftyp", b"heic"), meta, bx(b"mdat", b"FOTOmini")].concat()
+        };
+        let at = make(0).len() as u32 - 8;
+        let one = heif(make(at), 1).unwrap();
+        assert_eq!(one.len(), at as usize + 8 + 9 + 2);
+        let meta = boxes(&one, 0, one.len(), b"meta")[0];
+        let iloc = boxes(&one, meta.0 + 4, meta.1, b"iloc")[0].0 + 8;
+        for (i, want) in [b"FOTO", b"mini"].iter().enumerate() {
+            let o = iloc + i * 14 + 6;
+            let o = u32::from_be_bytes(one[o..o + 4].try_into().unwrap()) as usize;
+            assert_eq!(&&one[o..o + 4], want);
+        }
+        let iprp = boxes(&one, meta.0 + 4, meta.1, b"iprp")[0];
+        let ipma = boxes(&one, iprp.0, iprp.1, b"ipma")[0];
+        assert_eq!(one[ipma.0 + 8..ipma.1], [0, 1, 2, 0x81, 0x82, 0, 2, 2, 0x81, 0x82]);
+        // La seconda volta cambia solo l'angolo; un indirizzo che non torna ferma tutto.
+        assert_eq!(heif(one.clone(), 1).unwrap().len(), one.len());
+        assert!(heif(make(60), 1).is_none());
     }
 
     /// Prova con i codec veri: i file si riscrivono, si rileggono e quattro giri riportano all'inizio.

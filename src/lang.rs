@@ -484,7 +484,7 @@ mod tests {
             ("loader.rs", include_str!("loader.rs")),
             ("main.rs", include_str!("main.rs")),
             ("media.rs", include_str!("media.rs")),
-            ("openwith.rs", include_str!("openwith.rs").split("const NOISE").nth(1).unwrap().split_once(";\n").unwrap().1),
+            ("openwith.rs", include_str!("openwith.rs").split("const NOISE").nth(1).unwrap().split_once("];").unwrap().1),
             ("pdf.rs", include_str!("pdf.rs")),
             ("preview.rs", include_str!("preview.rs")),
             ("rotate.rs", include_str!("rotate.rs")),

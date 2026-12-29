@@ -75,13 +75,14 @@ impl Field {
         );
         SendMessageW(wnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
         SendMessageW(wnd, EM_LIMITTEXT, Some(WPARAM(32000)), None);
-        let old = std::mem::transmute::<isize, WNDPROC>(SetWindowLongPtrW(wnd, GWLP_WNDPROC, field_proc as *const () as isize));
         // Pronto per rinominare: selezionato il nome, non la cartella né l'estensione.
         let n = |s: &str| s.encode_utf16().count();
         let from = text.rfind('\\').map_or(0, |i| i + 1);
         let to = text[from..].rfind('.').filter(|i| *i > 0).map_or(text.len(), |i| from + i);
         SendMessageW(wnd, EM_SETSEL, Some(WPARAM(n(&text[..from]))), Some(LPARAM(n(&text[..to]) as isize)));
         SendMessageW(wnd, EM_SCROLLCARET, None, None);
+        // Da ultimo: finché il campo non è in EDIT, field_proc non saprebbe a chi passare i messaggi.
+        let old = std::mem::transmute::<isize, WNDPROC>(SetWindowLongPtrW(wnd, GWLP_WNDPROC, field_proc as *const () as isize));
         Ok(Field { wnd, font, back: CreateSolidBrush(colorref(crate::theme::NIGHT)), old, last: std::cell::Cell::new(at) })
     }
 }
@@ -783,6 +784,19 @@ pub fn copy_file(hwnd: HWND, p: &Path) -> bool {
         let ok = SetClipboardData(15, Some(HANDLE(h.0))).is_ok();
         let _ = CloseClipboard();
         ok
+    }
+}
+
+/// La parte selezionata nel campo del percorso.
+#[cfg(feature = "testkit")]
+pub fn selected() -> Option<String> {
+    let h = EDIT.with(|e| e.borrow().as_ref().map(|f| f.wnd))?;
+    let (mut a, mut b) = (0u32, 0u32);
+    let mut t = [0u16; 1024];
+    unsafe {
+        SendMessageW(h, windows::Win32::UI::Controls::EM_GETSEL, Some(WPARAM(&mut a as *mut _ as usize)), Some(LPARAM(&mut b as *mut _ as isize)));
+        let n = GetWindowTextW(h, &mut t);
+        Some(String::from_utf16_lossy(&t[(a as usize).min(n as usize)..(b as usize).min(n as usize)]))
     }
 }
 

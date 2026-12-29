@@ -7,12 +7,13 @@ open @media/02 ruotata.jpeg
 ready
 key 71
 wait 400
+selezione 02 ruotata
 schermo @v01-percorso.png
 scrivi rinominata
 fatto
 wait 200
 atteso \media\rinominata.jpeg |
-atteso Renamed
+atteso File renamed
 shot @v02-rinominata.png
 key 5a ctrl
 fatto
@@ -47,48 +48,68 @@ atteso | rot 0 |
 shot @v06-ruotata.png
 key 5a ctrl
 fatto
+ready
+wait 300
 atteso di 1200x1600
 key 52
 key 52
 key 52
 fatto
+ready
+wait 300
 atteso di 1600x1200
 key 5a ctrl
 fatto
+ready
+wait 300
 atteso di 1200x1600
 open @media/01 foto grande.jpg
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 4000x6000
 key 5a ctrl
 fatto
+ready
+wait 300
 atteso di 6000x4000
 open @media/03 trasparente.png
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 600x800
 shot @v07-png.png
 open @media/06 immagine.bmp
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 900x1600
 open @media/07 pagine.tiff
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 320x480 pag 3
 open @media/09 iphone.heic
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 3024x4032
 open @media/10 nuova.avif
 ready
 key 52
 fatto
+ready
+wait 300
 atteso di 1200x1600
 open @media/04 animata.gif
 ready

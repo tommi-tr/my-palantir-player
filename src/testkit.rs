@@ -102,6 +102,10 @@ pub fn tick(hwnd: HWND) {
         }
         "lingua" => { peek(|a| { a.set.lang = if arg == "it" { crate::lang::Lang::It } else { crate::lang::Lang::En }; a.relang() }); crate::window::redraw(hwnd); }
         "scrivi" => crate::window::type_path(&arg),
+        "selezione" => {
+            let v = crate::window::selected();
+            log(format!("{} selezione {arg:?}: {v:?}", if v.as_deref() == Some(&arg) { "ok" } else { "ERRORE" }));
+        }
         // Attende che cestino, spostamenti e rotazioni siano finiti, e la cartella riletta.
         "fatto" => if peek(|a| a.working()).unwrap_or(true) {
             RUN.with(|r| { let mut r = r.borrow_mut(); let r = r.as_mut().unwrap(); r.at -= 1; r.until = Instant::now() + Duration::from_millis(20); });
