@@ -417,6 +417,8 @@ mod tests {
 
     /// I testi fra virgolette di un file, senza commenti né prove.
     fn literals(src: &str) -> Vec<String> {
+        // Su Windows git può scrivere i file con la fine riga di Windows.
+        let src = src.replace('\r', "");
         let src = src.split("#[cfg(test)]\nmod tests").next().unwrap();
         let c: Vec<char> = src.chars().collect();
         let (mut out, mut i) = (vec![], 0);

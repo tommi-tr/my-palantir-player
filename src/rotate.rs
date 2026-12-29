@@ -40,7 +40,8 @@ pub fn rotate(path: &Path, ext: &str, turns: u8) -> Result<(), Text> {
     }
     let tmp = temp_name(path);
     let r = write(path, ext, turns, &tmp).and_then(|_| check(path, &tmp, ext, turns)).and_then(|_| replace(path, &tmp));
-    if r.is_err() {
+    // La copia si butta solo se l'originale è al suo posto.
+    if r.is_err() && path.exists() {
         let _ = std::fs::remove_file(&tmp);
     }
     r
@@ -88,8 +89,22 @@ fn same(a: &ImageData, b: &ImageData) -> bool {
 /// Scambia i due file in un colpo solo, conservando data di creazione, attributi e permessi.
 fn replace(path: &Path, tmp: &Path) -> Result<(), Text> {
     let (p, t) = (wide(&path.to_string_lossy()), wide(&tmp.to_string_lossy()));
-    let r = unsafe { ReplaceFileW(PCWSTR(p.as_ptr()), PCWSTR(t.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) };
-    r.map_err(|e| crate::fileops::explain(&std::io::Error::from_raw_os_error(e.code().0 & 0xffff), tx::E_ROTATE))
+    let start = std::time::Instant::now();
+    loop {
+        let r = unsafe { ReplaceFileW(PCWSTR(p.as_ptr()), PCWSTR(t.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) };
+        let Err(e) = r else { return Ok(()) };
+        // Interrotto a metà: l'originale è già stato tolto, la copia ne prende il posto.
+        if !path.exists() && tmp.exists() && std::fs::rename(tmp, path).is_ok() {
+            return Ok(());
+        }
+        // 1175: Windows non riesce a togliere il file di prima, di solito perché qualcuno lo sta leggendo.
+        let code = e.code().0 & 0xffff;
+        let why = if code == 1175 { tx::E_IN_USE } else { crate::fileops::explain(&std::io::Error::from_raw_os_error(code), tx::E_ROTATE) };
+        if why != tx::E_IN_USE || start.elapsed() > std::time::Duration::from_secs(5) {
+            return Err(why);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
 }
 
 // ---------------------------------------------------------------- JPEG e TIFF
@@ -628,6 +643,16 @@ mod tests {
             }
             assert_eq!(decode::decode(&p, ext, None).unwrap().px, before.px, "{ext}: quattro giri non riportano all'inizio");
         }
+        // Qualcuno sta ancora leggendo la foto: si aspetta che finisca, invece di rinunciare.
+        let p = d.join("prova.jpg");
+        use std::os::windows::fs::OpenOptionsExt;
+        let busy = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(busy);
+        });
+        rotate(&p, "jpg", 1).unwrap_or_else(|e| panic!("in lettura: {}", &*e));
+        t.join().unwrap();
         // Un file rovinato resta com'è.
         let p = d.join("rotto.jpg");
         std::fs::write(&p, b"non sono un jpeg").unwrap();

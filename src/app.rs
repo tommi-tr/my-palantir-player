@@ -1546,6 +1546,9 @@ impl App {
                     self.editing = Some(Editing { path: from, text: to, err: Some(e) });
                     self.act(Act::EditPath);
                 } else {
+                    if undo {
+                        self.undo.push(Undo::Move(from, to.into()));
+                    }
                     self.say(e);
                 }
             }
@@ -1558,7 +1561,16 @@ impl App {
                     self.say(tx::ROTATION_SAVED);
                 }
             }
-            (Op::Rotate { .. }, Err(e)) => self.say(e),
+            (Op::Rotate { path, ext, turns }, Err(e)) => {
+                if undo {
+                    // Il file è rimasto ruotato: si rivede com'è, e si potrà riprovare.
+                    if self.entry().is_some_and(|x| x.path == path) {
+                        self.view = View { rot: (self.view.rot + 4 - turns) % 4, ..Default::default() };
+                    }
+                    self.undo.push(Undo::Rotate(path, ext, turns));
+                }
+                self.say(e);
+            }
         }
         if self.undo.len() > 200 {
             self.undo.remove(0);
