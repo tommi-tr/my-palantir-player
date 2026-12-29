@@ -319,7 +319,7 @@ fn raw(path: &Path, max: Max) -> Res {
     match best {
         Some((s, w, _)) if w >= 1000 => from_memory(&b[s..], max, Some(tiff_orientation(&b).unwrap_or(1))).map_err(err),
         // Nessuna anteprima decente: si sviluppano i dati del sensore, qui o con il codec di Windows. Poi l'anteprima piccola.
-        small => extra::develop(&b)
+        small => extra::develop(&b, tiff_orientation(&b))
             .and_then(|i| shrink(i, max))
             .or_else(|_| from_file(path, max).map_err(err))
             .or_else(|x| match small {

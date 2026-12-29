@@ -128,14 +128,15 @@ fn tga(b: &[u8]) -> Res {
 }
 
 /// Sviluppa i dati del sensore di un RAW. Lento: serve solo ai file senza un'anteprima abbastanza grande.
-pub fn develop(b: &[u8]) -> Res {
+/// `o` è l'orientamento scritto nel file, che la libreria non trova in tutte le marche.
+pub fn develop(b: &[u8], o: Option<u16>) -> Res {
     use rawler::{decoders::RawDecodeParams, imgop::develop::RawDevelop, rawsource::RawSource};
     // Un file malconcio non deve impedire gli altri tentativi.
     std::panic::catch_unwind(|| {
         let r = rawler::decode(&RawSource::new_from_slice(b), &RawDecodeParams::default()).map_err(e)?;
         let i = RawDevelop::default().develop_intermediate(&r).map_err(e)?.to_dynamic_image().ok_or("")?.into_rgba8();
         let (w, h) = i.dimensions();
-        Ok(ImageData::from_rgba(w, h, i.into_raw()).oriented(r.orientation.to_u16()))
+        Ok(ImageData::from_rgba(w, h, i.into_raw()).oriented(o.filter(|o| *o > 1).unwrap_or(r.orientation.to_u16())))
     })
     .unwrap_or_else(|_| Err(String::new()))
 }
