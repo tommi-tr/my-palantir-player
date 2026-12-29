@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "palantir"
-version = "1.4.0-dev"
+version = "1.4.0"
 dependencies = [
  "bcdec_rs",
  "calamine",
