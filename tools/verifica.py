@@ -44,7 +44,7 @@ else:
     pick = []
     for e in "raw cr2 cr3 nef nrw arw dng orf rw2 raf pef srw".split():
         gr = [v for _, v in sorted(by[e].items())]; k = 0; got = []
-        allf = [x for v in gr for x in v]; lim = 26 if e in ("dng", "raw") else 7
+        allf = [x for v in gr for x in v]; lim = 26 if e in ("dng", "raw") else 20 if e in ("orf", "arw") else 2
         if e in ("dng", "raw"):
             for r in range(99):
                 got += [v[r] for v in gr if r < len(v)]

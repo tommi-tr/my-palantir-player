@@ -23,6 +23,7 @@ jxl-oxide = { version = "0.12", default-features = false, features = ["rayon", "
 exr = { version = "1", default-features = false }
 half = "2"
 bcdec_rs = "0.2"
+rawler = { version = "0.8", default-features = false }
 resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 lofty = "0.22"
 calamine = { version = "0.32", features = ["dates"] }

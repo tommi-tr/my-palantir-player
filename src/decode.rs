@@ -318,11 +318,14 @@ fn raw(path: &Path, max: Max) -> Res {
     let best = embedded_jpegs(&b).into_iter().max_by_key(|j| j.1 as u64 * j.2 as u64);
     match best {
         Some((s, w, _)) if w >= 1000 => from_memory(&b[s..], max, Some(tiff_orientation(&b).unwrap_or(1))).map_err(err),
-        // Nessuna anteprima decente: prova il codec RAW di Windows, poi quella piccola.
-        Some((s, ..)) => from_file(path, max)
-            .or_else(|_| from_memory(&b[s..], max, Some(tiff_orientation(&b).unwrap_or(1))))
-            .map_err(err),
-        None => Err(String::new()),
+        // Nessuna anteprima decente: si sviluppano i dati del sensore, qui o con il codec di Windows. Poi l'anteprima piccola.
+        small => extra::develop(&b)
+            .and_then(|i| shrink(i, max))
+            .or_else(|_| from_file(path, max).map_err(err))
+            .or_else(|x| match small {
+                Some((s, ..)) => from_memory(&b[s..], max, Some(tiff_orientation(&b).unwrap_or(1))).map_err(err),
+                None => Err(x),
+            }),
     }
 }
 
