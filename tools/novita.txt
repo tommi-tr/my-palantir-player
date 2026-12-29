@@ -128,6 +128,7 @@ wait 1500
 atteso | rot 1 |
 atteso paused=false
 non Rotation saved
+non on screen only
 shot @v08b-video-ruotato.png
 open @media/03 trasparente.png
 fatto
@@ -213,6 +214,28 @@ key 52
 wait 200
 atteso | rot 1 |
 atteso Rotated on screen only
+# anche una foto, ruotata e rinominata di seguito
+open @media/02 ruotata.jpeg
+ready
+key 52
+key 71
+wait 300
+scrivi foto girata.jpeg
+fatto
+wait 100
+ready
+wait 300
+atteso foto girata.jpeg
+atteso | rot 0 |
+shot @v08f-foto-girata-e-rinominata.png
+key 5a ctrl
+fatto
+key 5a ctrl
+fatto
+wait 100
+ready
+atteso \media\02 ruotata.jpeg |
+atteso | rot 0 |
 # --- cestino, anche con il file in uso
 open @media/06 immagine.bmp
 ready

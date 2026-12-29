@@ -1195,8 +1195,11 @@ impl App {
             self.say(tx::E_ROTATE_FORMAT);
             return;
         }
+        let e = e.clone();
+        // Un avviso rimasto dal file di prima qui sarebbe falso.
+        self.toast = None;
         let n = self.turning.as_ref().filter(|t| t.0 == e.path).map_or(0, |t| t.2) + d;
-        self.turning = Some((e.path.clone(), e.ext.clone(), n, Instant::now()));
+        self.turning = Some((e.path, e.ext, n, Instant::now()));
     }
 
     pub fn wheel(&mut self, delta: i32, ctrl: bool, shift: bool) {
@@ -1670,7 +1673,18 @@ impl App {
     /// La foto sul disco ora è girata: si passa a quella senza che a schermo si noti.
     fn rotated(&mut self, path: &Path, turns: u8) {
         let Some(i) = self.all.iter().position(|e| e.path == path) else { return };
-        let Some(e) = Entry::from_path(path) else { return };
+        let Some(e) = Entry::from_path(path) else {
+            // Salvata e subito rinominata: col nome nuovo si rilegge già girata, senza girarla due volte.
+            if self.cur == Some(i) {
+                if let Some(s) = self.slot().filter(|s| matches!(*s.item, Item::Img { .. })) {
+                    self.stale = Some((s.item.clone(), self.view, Instant::now() + Duration::from_secs(8)));
+                }
+                self.view.rot = (self.view.rot + 4 - turns) % 4;
+            }
+            self.cache.retain(|k, _| k.path != path);
+            self.infos.retain(|k, _| k.path != path);
+            return;
+        };
         if self.cur == Some(i) && e.kind == Kind::Video {
             // Riaperto, il video è già girato di suo.
             self.view.rot = (self.view.rot + 4 - turns) % 4;
