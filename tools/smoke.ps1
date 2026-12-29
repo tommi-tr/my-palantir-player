@@ -32,5 +32,11 @@ $lines += 'quit'
 Run formati $files[0].FullName $lines
 $ui = (Get-Content tools/interfaccia.txt) -replace '@', "$out\"
 Run interfaccia $files[0].FullName $ui 60
+# Le anteprime di Windows vivono in una finestra a parte: si fotografa lo schermo.
+Remove-Item Env:PALANTIR_SCRIPT
+$p = Start-Process $exe -ArgumentList "`"$m\47 ricco.rtf`"" -PassThru
+Start-Sleep 5
+python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'$out\z-rtf.png')"
+$p.Kill()
 Remove-Item -Recurse -Force $m, "$out\appdata"
 python tools/provini.py $out

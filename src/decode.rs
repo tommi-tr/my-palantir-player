@@ -37,6 +37,7 @@ pub fn decode(path: &Path, ext: &str, max: Max) -> Res {
         "psd" | "psb" => bytes().and_then(|b| psd(&b)).and_then(|i| shrink(i, max)),
         e if RAW.contains(&e) => raw(path, max),
         "tga" | "hdr" | "exr" | "qoi" | "ff" | "pbm" | "pgm" | "ppm" | "pnm" | "pam" => rust_image(path, max),
+        "ico" | "cur" => bytes().and_then(|b| icon_png(&b).ok_or(String::new()).and_then(|p| from_memory(p, max, Some(1)).map_err(err))),
         _ => Err(String::new()),
     };
     r.or_else(|_| from_file(path, max).map_err(err))
@@ -209,6 +210,16 @@ pub fn shrink(im: ImageData, max: Max) -> Res {
 fn heif(b: &[u8], max: Max) -> Res {
     let i = heifer::decode_srgb_rgba8(b, &heifer::Options::default()).map_err(err)?;
     shrink(ImageData::from_rgba(i.width as u32, i.height as u32, i.data), max)
+}
+
+/// Il PNG dentro un'icona, se è la misura più grande: il codec di Windows accetta solo quelli con trasparenza.
+fn icon_png(b: &[u8]) -> Option<&[u8]> {
+    let n = u16::from_le_bytes([*b.get(4)?, *b.get(5)?]) as usize;
+    let side = |x: u8| if x == 0 { 256 } else { x as u32 };
+    let e = b.get(6..6 + n * 16)?.chunks_exact(16).max_by_key(|e| (side(e[0]) * side(e[1]), e[6]))?;
+    let u = |o: usize| u32::from_le_bytes([e[o], e[o + 1], e[o + 2], e[o + 3]]) as usize;
+    let d = b.get(u(12)..u(12).checked_add(u(8))?)?;
+    d.starts_with(b"\x89PNG").then_some(d)
 }
 
 fn rust_image(path: &Path, max: Max) -> Res {

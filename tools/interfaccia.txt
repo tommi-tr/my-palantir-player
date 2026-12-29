@@ -1,11 +1,11 @@
-size 1280 800
+size 1000 700
 ready
 log inizio
 wheel -1
 ready
 log dopo uno scatto di rotella
 wheel 1
-click 1240 400
+click 975 350
 ready
 log dopo la freccia destra
 key 25
@@ -20,9 +20,9 @@ move 60 22
 wait 1200
 shot @u2-apricon.png
 key 1b
-move 600 400
+move 700 550
 wait 300
-click 1117 22
+click 837 22
 wait 500
 shot @u3-impostazioni.png
 wheel -6
