@@ -94,6 +94,10 @@ pub fn check() -> std::result::Result<Option<Release>, String> {
         r => r?,
     };
     let r = read_release(&b).ok_or("Risposta di GitHub non comprensibile.")?;
+    #[cfg(feature = "testkit")]
+    if let Ok(v) = std::env::var("PALANTIR_FINGI") {
+        return Ok(newer(&r.version, &v).then_some(r));
+    }
     Ok(newer(&r.version, VERSION).then_some(r))
 }
 

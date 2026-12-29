@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "palantir"
-version = "1.0.0-dev"
+version = "1.0.0"
 dependencies = [
  "calamine",
  "cfb",

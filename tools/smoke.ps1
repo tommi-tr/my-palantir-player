@@ -18,7 +18,8 @@ function Run($name, $file, $lines, $secs = 170) {
   $s = "$out\$name.txt"; Set-Content $s $lines -Encoding utf8NoBOM
   $env:PALANTIR_SCRIPT = $s
   $p = Start-Process $exe -ArgumentList "`"$file`"" -PassThru
-  if (-not $p.WaitForExit($secs * 1000)) { Write-Host "::error::$name non è terminato"; $p.Kill() }
+  if (-not $p.WaitForExit($secs * 1000)) { Write-Host "::error::$name non è terminato"; $p.Kill(); $script:male = 1 }
+  if ($p.ExitCode) { $script:male = 1 }
   Write-Host "== $name (uscita $($p.ExitCode))"; Get-Content "$s.log"
 }
 $files = Get-ChildItem $m -File | Sort-Object Name
@@ -38,5 +39,16 @@ $p = Start-Process $exe -ArgumentList "`"$m\47 ricco.rtf`"" -PassThru
 Start-Sleep 5
 python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'$out\z-rtf.png')"
 $p.Kill()
+# Aggiornamento vero: fingendosi una versione vecchia, scarica da GitHub l'ultima pubblicata e la installa.
+$env:PALANTIR_FINGI = '0.0.1'
+Run aggiornamento $files[0].FullName @('aggiorna', 'quit') 100
+if (Get-Content "$out\aggiornamento.txt.log" | Select-String 'Latest') { Write-Host 'nessuna versione pubblicata: salto' }
+else {
+  $app = "$env:LOCALAPPDATA\Programs\Palantir\palantir.exe"
+  $ok = $false
+  foreach ($i in 1..40) { Start-Sleep 1; $ok = Get-Process palantir -ErrorAction SilentlyContinue | Where-Object Path -eq $app; if ($ok) { break } }
+  if ($ok) { Write-Host "aggiornamento riuscito dopo $i s: $((Get-Item $app).Length) byte"; $ok | Stop-Process -Force } else { Write-Host '::error::aggiornamento non riuscito'; $script:male = 1 }
+}
 Remove-Item -Recurse -Force $m, "$out\appdata"
 python tools/provini.py $out
+if ($script:male) { exit 1 }

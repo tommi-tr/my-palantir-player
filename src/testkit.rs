@@ -102,6 +102,22 @@ pub fn tick(hwnd: HWND) {
         }
         "log" => log(format!("{arg} {}", peek(|a| a.describe()).unwrap_or("stato occupato".into()))),
         "mark" => RUN.with(|r| r.borrow_mut().as_mut().unwrap().t0 = Instant::now()),
+        // Cerca, scarica e installa l'ultima versione pubblicata, come farebbe il pulsante "Aggiorna".
+        "aggiorna" => {
+            use crate::app::Upd;
+            let again = peek(|a| match a.upd.clone() {
+                Upd::Idle => { a.check_updates(false); true }
+                Upd::Available(r) => { a.install_update(r); true }
+                Upd::Failed(e) => { a.upd = Upd::Failed(format!("Aggiornamento fallito: {e}")); false }
+                Upd::Latest => false,
+                _ => true,
+            }).unwrap_or(true);
+            if again {
+                RUN.with(|r| { let mut r = r.borrow_mut(); let r = r.as_mut().unwrap(); r.at -= 1; r.until = Instant::now() + Duration::from_millis(100); });
+            } else {
+                log(format!("{:?}", peek(|a| a.upd.clone())));
+            }
+        }
         "quit" => unsafe { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); },
         _ => log(format!("comando sconosciuto: {l}")),
     }
