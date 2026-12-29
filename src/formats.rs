@@ -82,8 +82,8 @@ pub fn label(ext: &str) -> String {
 
 /// Estensioni mostrate nella finestra "Apri file".
 pub fn open_filter() -> String {
-    let all = "jpg jpeg jfif png gif bmp webp heic heif avif tif tiff svg psd ico tga hdr exr qoi dds jxl raw cr2 cr3 nef arw dng orf rw2 raf pef srw \
-      mp4 m4v mov avi mkv webm wmv flv mpg mpeg mts m2ts 3gp ogv mp3 wav flac m4a aac ogg opus wma aiff pdf ai doc docx xls xlsx ppt pptx odt ods odp csv rtf txt md log json xml";
+    let all = "jpg jpeg jfif png apng gif bmp webp heic heif avif tif tiff svg psd ico tga hdr exr qoi dds jxr jxl raw cr2 cr3 nef nrw arw dng orf rw2 raf pef srw \
+      mp4 m4v mov avi mkv webm wmv flv mpg mpeg mts m2ts 3gp ogv vob mp3 wav flac m4a aac ogg opus wma aiff aif pdf ai doc docx xls xlsx ppt pptx odt ods odp csv rtf txt md log json xml";
     all.split_whitespace().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";")
 }
 
@@ -100,5 +100,21 @@ mod tests {
         assert_eq!(label(""), "FILE");
         assert_eq!(ext_of("Foto.Mare.JPG"), "jpg");
         assert_eq!(ext_of("senza"), "");
+    }
+
+    /// Ciò che l'installer dichiara a Windows, il programma lo deve conoscere e proporre in "Apri file".
+    #[test]
+    fn installer_declares_only_known_formats() {
+        let iss = include_str!("../installer/palantir.iss");
+        let open = open_filter();
+        let kinds: [(&str, &[Kind]); 5] =
+            [("Images", &[Kind::Image]), ("Videos", &[Kind::Video]), ("Audios", &[Kind::Audio]), ("Docs", &[Kind::Pdf, Kind::Office]), ("Texts", &[Kind::Text])];
+        for (name, kinds) in kinds {
+            let l = iss.lines().find_map(|l| l.trim().strip_prefix(name)?.trim().strip_prefix("= '")?.strip_suffix("';")).expect(name);
+            for e in l.split(' ') {
+                assert!(kinds.contains(&classify(e).0), "{e}");
+                assert!(open.split(';').any(|x| x.strip_prefix("*.") == Some(e)), "{e} manca in Apri file");
+            }
+        }
     }
 }

@@ -15,9 +15,26 @@ if g == "kde":
     for n, f in files: open(f, "wb").write(z.extractfile(n).read())
     files = sorted(f for _, f in files)
 else:
-    s = get("https://raw.pixls.us/json/getrepository.php?set=all").read().decode("utf-8", "replace").replace("\\/", "/")
-    print("catalogo", len(s), s[:700])
-    urls = sorted(set(re.findall(r"https?://raw\.pixls\.us/(?:getfile\.php|data)/[^'\"<>\\]+", s)))
+    urls = []
+    for tent in range(3):
+        try:
+            s = get("https://raw.pixls.us/json/getrepository.php?set=all", 25).read().decode("utf-8", "replace").replace("\\/", "/")
+            print("catalogo", len(s), s[:500]); urls = re.findall(r"https?://raw\.pixls\.us/(?:getfile\.php|data)/[^'\"<>\\]+", s); break
+        except Exception as x: print("pixls:", x)
+    if not urls:
+        seen, todo = set(), ["http://www.rawsamples.ch/index.php/en/"]
+        while todo and len(seen) < 60:
+            p = todo.pop(0)
+            if p in seen: continue
+            seen.add(p)
+            try: t = get(p, 20).read().decode("utf-8", "replace")
+            except Exception as x: print("rawsamples:", p, x); continue
+            for h in re.findall(r"href=[\"']([^\"'#]+)", t):
+                h = urllib.parse.urljoin(p, h)
+                if re.search(r"\.(raw|cr2|cr3|nef|nrw|arw|dng|orf|rw2|raf|pef|srw)$", h, re.I): urls.append(h)
+                elif "rawsamples.ch/index.php" in h and "/en" in h: todo.append(h)
+        print("pagine", len(seen))
+    urls = sorted(set(urls))
     print(len(urls), urls[:3])
     by = collections.defaultdict(lambda: collections.defaultdict(list))
     for u in urls:

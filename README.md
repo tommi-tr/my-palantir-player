@@ -14,7 +14,7 @@ Dentro il programma, `F1` mostra tutte le scorciatoie.
 | Cosa | Con che cosa |
 |---|---|
 | Finestra e grafica | Win32, Direct2D, DirectWrite (`window.rs`, `gfx.rs`, `ui.rs`, `draw.rs`) |
-| Immagini | codec di Windows, poi decoder in Rust (`decode.rs`) |
+| Immagini | codec di Windows, poi decoder in Rust (`decode.rs`, `extra.rs`) |
 | Video e audio | Media Foundation, con libmpv di riserva (`media.rs`) |
 | PDF | motore PDF di Windows (`pdf.rs`) |
 | Documenti | impaginazione propria (`office/`) o gestori di anteprima di Windows (`preview.rs`) |
@@ -27,5 +27,8 @@ Colori, forme e tono seguono [IDENTITA.html](IDENTITA.html), ricavata dall'icona
 ## Compilare e pubblicare
 
 `cargo build --release` su Windows. Ogni push viene compilato e provato da GitHub Actions.
+`tools/formati.ps1` apre un campione di ogni formato che l'installer dichiara a Windows: chi ne aggiunge uno
+all'installer aggiunge anche il suo campione (`tools/make_campioni.py`).
+
 Per pubblicare una versione basta cambiare `version` in `Cargo.toml` (senza `-dev`): il programma
 già installato la troverà da Impostazioni → Cerca aggiornamenti.

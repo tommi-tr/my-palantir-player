@@ -1,5 +1,6 @@
 //! Decodifica delle immagini fisse. Prima i codec di Windows (veloci e completi),
 //! poi quelli in Rust per ciò che Windows non conosce.
+use crate::extra;
 use crate::formats::RAW;
 use crate::image_data::{fit, ImageData};
 use crate::lang as tx;
@@ -37,7 +38,9 @@ pub fn decode(path: &Path, ext: &str, max: Max) -> Res {
         "svg" | "svgz" => return svg(&bytes().map_err(|_| tx::E_READ)?, path, max),
         "psd" | "psb" => bytes().and_then(|b| psd(&b)).and_then(|i| shrink(i, max)),
         e if RAW.contains(&e) => raw(path, max),
-        "tga" | "hdr" | "exr" | "qoi" | "ff" | "pbm" | "pgm" | "ppm" | "pnm" | "pam" => rust_image(path, max),
+        "jxl" | "dds" | "exr" | "hdr" => bytes().and_then(|b| extra::decode(ext, &b)).and_then(|i| shrink(i, max)),
+        "tga" => bytes().and_then(|b| extra::decode(ext, &b)).and_then(|i| shrink(i, max)).or_else(|_| rust_image(path, max)),
+        "qoi" | "ff" | "pbm" | "pgm" | "ppm" | "pnm" | "pam" => rust_image(path, max),
         "ico" | "cur" => bytes().and_then(|b| icon_png(&b).ok_or(String::new()).and_then(|p| from_memory(p, max, Some(1)).map_err(err))),
         _ => Err(String::new()),
     };
@@ -336,12 +339,14 @@ fn psd(b: &[u8]) -> Res {
     let big = u16_(4)? == 2;
     let (ch, h, w, depth, mode) = (u16_(12)? as usize, u32_(14)? as usize, u32_(18)? as usize, u16_(22)?, u16_(24)?);
     let need = match mode {
-        1 | 2 | 8 => 1,
-        3 => 3,
+        0 | 1 | 2 | 8 => 1,
+        3 | 9 => 3,
         4 => 4,
+        // Multicanale: lastre di stampa, di solito ciano, magenta, giallo ed eventualmente nero.
+        7 => ch.clamp(1, 4),
         _ => return Err(bad()),
     };
-    if !(depth == 8 || depth == 16) || ch < need || w == 0 || h == 0 || w * h > 1 << 29 {
+    if !matches!(depth, 1 | 8 | 16 | 32) || (mode == 0) != (depth == 1) || ch < need || w == 0 || h == 0 || w * h > 1 << 29 {
         return Err(bad());
     }
     let mut o = 26;
@@ -352,20 +357,26 @@ fn psd(b: &[u8]) -> Res {
     o += if big { 8 + ((u32_(o)? as usize) << 32 | u32_(o + 4)? as usize) } else { 4 + u32_(o)? as usize };
     let comp = u16_(o)?;
     o += 2;
-    let bps = depth as usize / 8;
+    let line = (w * depth as usize).div_ceil(8);
+    // Da una riga del file, a qualsiasi profondità, a una riga di 8 bit.
+    let narrow = |s: &[u8], d: &mut [u8]| match depth {
+        1 => d.iter_mut().enumerate().for_each(|(x, d)| *d = if s[x / 8] >> (7 - x % 8) & 1 == 1 { 0 } else { 255 }),
+        32 => d.iter_mut().zip(s.chunks_exact(4)).for_each(|(d, s)| *d = crate::extra::srgb(f32::from_be_bytes([s[0], s[1], s[2], s[3]]))),
+        _ => d.iter_mut().zip(s.chunks_exact(depth as usize / 8)).for_each(|(d, s)| *d = s[0]),
+    };
     let use_ch = if mode == 3 && ch >= 4 { 4 } else { need };
     let mut planes = vec![vec![0u8; w * h]; use_ch];
     match comp {
         0 => {
             for (c, pl) in planes.iter_mut().enumerate() {
-                let s = b.get(o + c * w * h * bps..o + (c + 1) * w * h * bps).ok_or_else(bad)?;
-                pl.iter_mut().zip(s.chunks_exact(bps)).for_each(|(d, s)| *d = s[0]);
+                let s = b.get(o + c * h * line..o + (c + 1) * h * line).ok_or_else(bad)?;
+                pl.chunks_exact_mut(w).zip(s.chunks_exact(line)).for_each(|(d, s)| narrow(s, d));
             }
         }
         1 => {
             let cs = if big { 4 } else { 2 };
             let mut p = o + ch * h * cs;
-            let mut row = vec![0u8; w * bps];
+            let mut row = vec![0u8; line];
             for c in 0..use_ch {
                 for y in 0..h {
                     let k = o + (c * h + y) * cs;
@@ -389,9 +400,7 @@ fn psd(b: &[u8]) -> Res {
                             d += n;
                         }
                     }
-                    for x in 0..w {
-                        planes[c][y * w + x] = row[x * bps];
-                    }
+                    narrow(&row, &mut planes[c][y * w..(y + 1) * w]);
                 }
             }
         }
@@ -401,7 +410,10 @@ fn psd(b: &[u8]) -> Res {
     for i in 0..w * h {
         let g = |c: usize| planes[c][i];
         let p = match mode {
-            1 | 8 => [g(0), g(0), g(0), 255],
+            0 | 1 | 8 => [g(0), g(0), g(0), 255],
+            7 if need < 3 => [g(0), g(0), g(0), 255],
+            7 if need == 3 => [g(0), g(1), g(2), 255],
+            9 => lab(g(0), g(1), g(2)),
             2 => {
                 let k = g(0) as usize;
                 if pal.len() < 768 {
@@ -410,7 +422,7 @@ fn psd(b: &[u8]) -> Res {
                 [pal[k], pal[k + 256], pal[k + 512], 255]
             }
             // CMYK, salvato invertito.
-            4 => {
+            4 | 7 => {
                 let m = |c: u8| (c as u32 * g(3) as u32 / 255) as u8;
                 [m(g(0)), m(g(1)), m(g(2)), 255]
             }
@@ -419,6 +431,15 @@ fn psd(b: &[u8]) -> Res {
         px.extend_from_slice(&p);
     }
     Ok(ImageData::from_rgba(w as u32, h as u32, px))
+}
+
+/// Da Lab (bianco D50, come in Photoshop) a sRGB.
+fn lab(l: u8, a: u8, b: u8) -> [u8; 4] {
+    let fy = (l as f32 / 2.55 + 16.0) / 116.0;
+    let f = |t: f32| if t > 6.0 / 29.0 { t * t * t } else { (t - 4.0 / 29.0) * 0.128_418_55 };
+    let (x, y, z) = (f(fy + (a as f32 - 128.0) / 500.0) * 0.9642, f(fy), f(fy - (b as f32 - 128.0) / 200.0) * 0.8249);
+    let c = |r: f32, g: f32, b: f32| crate::extra::srgb(r * x + g * y + b * z);
+    [c(3.1339, -1.6169, -0.4906), c(-0.9788, 1.9161, 0.0335), c(0.0719, -0.2290, 1.4052), 255]
 }
 
 // ---------------------------------------------------------------- Miniature e icone di Windows

@@ -39,16 +39,6 @@ en.About=Universal viewer for images, videos, audio and documents
 it.About=Visualizzatore universale di immagini, video, audio e documenti
 en.SetDefault=Choose Palantir as the default program
 it.SetDefault=Scegli Palantir come programma predefinito
-en.KindImage=Image
-it.KindImage=Immagine
-en.KindVideo=Video
-it.KindVideo=Video
-en.KindAudio=Audio
-it.KindAudio=Audio
-en.KindDocument=Document
-it.KindDocument=Documento
-en.KindText=Text
-it.KindText=Testo
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
@@ -93,14 +83,15 @@ end;
 
 procedure Group(Id, List: String; Add: Boolean);
 var
-  Title, Ext, Cmd: String;
+  Ext, Cmd: String;
   P: Integer;
 begin
-  Title := CustomMessage('Kind' + Id);
   Id := 'Palantir.' + Id;
   if Add then begin
     Cmd := '"' + ExpandConstant('{app}\palantir.exe') + '" "%1"';
-    RegWriteStringValue(HKCU, Classes + Id, '', Title);
+    // Senza un nome nostro, Windows scrive da solo il formato nella colonna "Tipo": "File JPG", "File ARW".
+    // Le versioni fino alla 1.3.0 scrivevano "Immagine" per tutti: quel nome va tolto.
+    RegDeleteValue(HKCU, Classes + Id, '');
     RegWriteStringValue(HKCU, Classes + Id + '\DefaultIcon', '', ExpandConstant('{app}\palantir.exe,0'));
     RegWriteStringValue(HKCU, Classes + Id + '\shell\open\command', '', Cmd);
     RegWriteStringValue(HKCU, Classes + 'Applications\palantir.exe', 'FriendlyAppName', 'Palantir');

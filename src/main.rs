@@ -4,6 +4,7 @@
 mod app;
 mod decode;
 mod draw;
+mod extra;
 mod fileops;
 mod folder;
 mod formats;
