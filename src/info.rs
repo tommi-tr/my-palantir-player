@@ -1,6 +1,6 @@
 //! Dettagli del file letti dal sistema di proprietà di Windows, già tradotti e formattati.
 use crate::formats::Kind;
-use crate::util::{take_pwstr, wide};
+use crate::util::{fmt_date, take_pwstr, wide};
 use std::path::Path;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
@@ -48,12 +48,15 @@ pub fn read(path: &Path, kind: Kind) -> Rows {
             ("System.Document.PageCount", "Pagine"),
             ("System.Document.SlideCount", "Diapositive"),
             ("System.Document.WordCount", "Parole"),
-            ("System.Document.DateCreated", "Creato il"),
+            ("System.Document.DateCreated", "Documento creato il"),
             ("System.ApplicationName", "Programma"),
         ],
     };
     let p = wide(&path.to_string_lossy());
     let mut out = vec![];
+    if let Some(t) = std::fs::metadata(path).ok().and_then(|m| m.created().ok()) {
+        out.push(("Creato il".to_string(), fmt_date(t)));
+    }
     unsafe {
         let Ok(st) = SHGetPropertyStoreFromParsingName::<_, _, IPropertyStore>(PCWSTR(p.as_ptr()), None, GPS_BESTEFFORT) else { return out };
         for (n, label) in names {

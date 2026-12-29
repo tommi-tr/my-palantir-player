@@ -8,15 +8,17 @@ use crate::loader::*;
 use crate::media::{self, Player, Status};
 use crate::office::DocPage;
 use crate::openwith::{self, Apps, Launch};
-use crate::settings::Settings;
+use crate::settings::{Settings, Tint};
 use crate::text::TextDoc;
-use crate::ui::Ui;
+use crate::ui::{Scroll, Ui, EMBER};
 use crate::update::{self, Release};
 use crate::util::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
@@ -26,6 +28,9 @@ pub const TOP: f32 = 44.0;
 pub const BOTTOM: f32 = 34.0;
 const CACHE_BYTES: usize = 700 << 20;
 pub const RATES: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+/// Per quanto la barra in basso conserva i dati del file precedente, in attesa dei nuovi.
+pub const HOLD: Duration = Duration::from_millis(400);
 
 /// Operazioni che fanno girare altri messaggi di Windows: si eseguono a stato libero.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +49,7 @@ pub enum Msg {
     Folder { gen: u64, entries: Vec<Entry> },
     Changed(PathBuf),
     Apps { ext: String, apps: Apps },
-    Info { path: PathBuf, rows: Rows },
+    Info { key: Key, rows: Rows },
     Update(Upd),
     Toast(String),
 }
@@ -79,6 +84,8 @@ pub struct Slot {
 pub struct Label {
     pub name: String,
     pub count: usize,
+    /// Foto o video.
+    pub media: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -135,12 +142,27 @@ pub struct App {
     pub apps: HashMap<String, Option<Apps>>,
     pub app_icons: HashMap<(String, String), Option<ID2D1Bitmap1>>,
     pub menu: Option<Instant>,
-    pub menu_scroll: f32,
+    pub menu_scroll: Scroll,
     pub rate_menu: bool,
     pub modal: Modal,
-    pub set_scroll: f32,
-    pub info: Option<(PathBuf, Rows)>,
-    pub info_scroll: f32,
+    pub set_scroll: Scroll,
+    pub keys_scroll: Scroll,
+    pub infos: HashMap<Key, Rows>,
+    /// Righe del pannello informazioni così come si vedono: cambiano tutte insieme, a dati pronti.
+    pub panel: Option<(Key, Rows)>,
+    pub info_at: Instant,
+    pub info_scroll: Scroll,
+    info_gen: Arc<AtomicU64>,
+    /// Ultimi dati mostrati nella barra in basso, per non lasciarla vuota durante il cambio di file.
+    pub held: HashMap<&'static str, (Kind, String)>,
+    /// Si è tentato di andare oltre il primo o l'ultimo file.
+    pub edge: Option<Instant>,
+    /// Dove la rotella cambia velocità e volume.
+    pub rate_zone: Rect,
+    pub volume_zone: Rect,
+    /// Per il video corrente si vuole la risoluzione piena, qualunque sia l'impostazione.
+    pub full_video: bool,
+    win_accent: Color,
     pub upd: Upd,
     pub toast: Option<(String, Instant)>,
     pub max: bool,
@@ -174,14 +196,14 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(hwnd: HWND, g: Gfx, set: Settings, accent: Color, loader: Loader, loaded: Receiver<Loaded>, screen: (u32, u32)) -> App {
+    pub fn new(hwnd: HWND, g: Gfx, set: Settings, win_accent: Color, loader: Loader, loaded: Receiver<Loaded>, screen: (u32, u32)) -> App {
         let (tx, rx) = channel();
         let icon = decode::from_memory(include_bytes!("../assets/palantir.png"), None, Some(1)).ok().and_then(|i| g.upload(&i).ok());
         let now = Instant::now();
         App {
             hwnd,
             g,
-            ui: Ui::new(accent),
+            ui: Ui::new(if set.tint == Tint::Fire { EMBER } else { win_accent }),
             set,
             all: vec![],
             vis: vec![],
@@ -204,12 +226,22 @@ impl App {
             apps: HashMap::new(),
             app_icons: HashMap::new(),
             menu: None,
-            menu_scroll: 0.0,
+            menu_scroll: Scroll::default(),
             rate_menu: false,
             modal: Modal::None,
-            set_scroll: 0.0,
-            info: None,
-            info_scroll: 0.0,
+            set_scroll: Scroll::default(),
+            keys_scroll: Scroll::default(),
+            infos: HashMap::new(),
+            panel: None,
+            info_at: now,
+            info_scroll: Scroll::default(),
+            info_gen: Default::default(),
+            held: HashMap::new(),
+            edge: None,
+            rate_zone: Rect::default(),
+            volume_zone: Rect::default(),
+            full_video: false,
+            win_accent,
             upd: Upd::Idle,
             toast: None,
             max: false,
@@ -240,6 +272,10 @@ impl App {
             wheel: 0,
             refresh_at: None,
         }
+    }
+
+    pub fn retint(&mut self) {
+        self.ui.accent = if self.set.tint == Tint::Fire { EMBER } else { self.win_accent };
     }
 
     pub fn entry(&self) -> Option<&Entry> {
@@ -339,11 +375,13 @@ impl App {
 
     /// Ricalcola pallini ed elenco dei file visibili.
     fn relist(&mut self) {
-        let mut n: HashMap<&str, usize> = HashMap::new();
+        let mut n: HashMap<&str, (usize, bool)> = HashMap::new();
         for e in &self.all {
-            *n.entry(&e.label).or_default() += 1;
+            let c = n.entry(&e.label).or_default();
+            c.0 += 1;
+            c.1 |= matches!(e.kind, Kind::Image | Kind::Video);
         }
-        let mut v: Vec<Label> = n.into_iter().map(|(k, c)| Label { name: k.into(), count: c }).collect();
+        let mut v: Vec<Label> = n.into_iter().map(|(k, (count, media))| Label { name: k.into(), count, media }).collect();
         v.sort_by(|a, b| b.count.cmp(&a.count).then(a.name.cmp(&b.name)));
         self.labels = v;
         self.vis = (0..self.all.len()).filter(|i| !self.off.contains(&self.all[*i].label)).collect();
@@ -373,6 +411,42 @@ impl App {
         }
     }
 
+    /// Il filtro lascia in vista proprio e soltanto foto e video?
+    pub fn only_media(&self) -> bool {
+        !self.off.is_empty() && self.labels.iter().all(|l| l.media != self.off.contains(&l.name))
+    }
+
+    /// Solo foto e video; premuto di nuovo, torna tutto.
+    pub fn toggle_media(&mut self) {
+        if !self.labels.iter().any(|l| l.media) {
+            self.say("Qui non ci sono foto né video");
+        } else if self.only_media() {
+            self.filter(|o, _| o.clear());
+        } else {
+            self.filter(|o, all| *o = all.iter().filter(|l| !l.media).map(|l| l.name.clone()).collect());
+        }
+    }
+
+    /// Un video più grande dello schermo, da mostrare alleggerito.
+    pub fn lightened(&self) -> bool {
+        self.set.light_video && !self.full_video && self.oversize()
+    }
+
+    pub fn oversize(&self) -> bool {
+        let Status::Ready(Some((w, h))) = self.media_dims.get() else { return false };
+        let (n, s) = (w as f32 * h as f32, self.screen.0 as f32 * self.screen.1 as f32);
+        n > s * 1.1 && self.entry().is_some_and(|e| e.kind == Kind::Video)
+    }
+
+    /// Misura di un video ridotto allo schermo (il lato lungo conta anche per quelli verticali).
+    pub fn shown_size(&self, d: (u32, u32)) -> (u32, u32) {
+        crate::image_data::fit(d.0, d.1, self.screen)
+    }
+
+    pub fn screen(&self) -> (u32, u32) {
+        self.screen
+    }
+
     pub fn position(&self) -> Option<usize> {
         self.cur.and_then(|c| self.vis.binary_search(&c).ok())
     }
@@ -385,7 +459,7 @@ impl App {
         let t = p as i64 + n as i64;
         let t = if self.set.wrap && n.abs() == 1 { t.rem_euclid(len) } else { t.clamp(0, len - 1) };
         if t == p as i64 {
-            self.say(if n > 0 { "Ultimo file" } else { "Primo file" });
+            self.edge = Some(Instant::now());
             return;
         }
         self.goto(t as usize, if n < 0 { -1 } else { 1 });
@@ -415,6 +489,7 @@ impl App {
         self.anim = None;
         self.settle = None;
         self.rate_menu = false;
+        self.full_video = false;
         self.press = None;
         if self.handler_on {
             self.handler_on = false;
@@ -432,7 +507,6 @@ impl App {
         }
         self.page = 0;
         self.text_pos = (0, 0.0);
-        self.info_scroll = 0.0;
         self.rate = 1.0;
         // Scorrendo veloci non si avviano video e animazioni che nessuno guarderà.
         self.settle = Some(Instant::now() + Duration::from_millis(if fast { 140 } else { 0 }));
@@ -602,16 +676,49 @@ impl App {
         self.loader.request(vec![j]);
     }
 
+    /// Legge i dettagli del file corrente e, in anticipo, quelli dei vicini.
     pub fn load_info(&mut self) {
-        let Some(e) = self.entry() else { return };
-        let (tx, p, k) = (self.tx.clone(), e.path.clone(), e.kind);
+        self.info_at = Instant::now();
+        if self.infos.len() > 3000 {
+            self.infos.clear();
+        }
+        let Some(p) = self.position() else { return };
+        let (d, w) = (self.going as i64, self.set.wheel_step as i64);
+        let mut v: Vec<(Key, Kind)> = vec![];
+        for o in [0, d, w * d, -d, 2 * d, 3 * d] {
+            if let Some(e) = usize::try_from(p as i64 + o).ok().and_then(|q| self.vis.get(q)).map(|i| &self.all[*i]) {
+                let k = Key::of(e, 0);
+                if !self.infos.contains_key(&k) && !v.iter().any(|x| x.0 == k) {
+                    v.push((k, e.kind));
+                }
+            }
+        }
+        if v.is_empty() {
+            return;
+        }
+        let n = self.info_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, gen) = (self.tx.clone(), self.info_gen.clone());
         std::thread::spawn(move || {
             com_sta();
-            let rows = info::read(&p, k);
-            let _ = tx.send(Msg::Info { path: p, rows });
-            wake();
+            for (key, kind) in v {
+                // Si è già passati oltre: i file che restano non servono più.
+                if gen.load(Ordering::SeqCst) != n {
+                    return;
+                }
+                let rows = info::read(&key.path, kind);
+                let _ = tx.send(Msg::Info { key, rows });
+                wake();
+            }
         });
     }
+
+    /// Dettagli e contenuto del file corrente sono arrivati?
+    pub fn info_ready(&self) -> bool {
+        let Some(e) = self.entry() else { return true };
+        self.infos.contains_key(&Key::of(e, 0)) && self.slot().is_some() && (e.kind != Kind::Video || self.media_seen || self.media_err.is_some())
+    }
+
+    pub const INFO_WAIT: Duration = Duration::from_millis(800);
 
     fn want_apps(&mut self, ext: &str, kind: Kind) {
         if ext.is_empty() || self.apps.contains_key(ext) {
@@ -653,10 +760,8 @@ impl App {
                 Msg::Apps { ext, apps } => {
                     self.apps.insert(ext, Some(apps));
                 }
-                Msg::Info { path, rows } => {
-                    if self.entry().is_some_and(|e| e.path == path) {
-                        self.info = Some((path, rows));
-                    }
+                Msg::Info { key, rows } => {
+                    self.infos.insert(key, rows);
                 }
                 Msg::Update(u) => {
                     if u == Upd::Installing {
@@ -760,6 +865,15 @@ impl App {
         }
         if self.slot().is_none() && self.entry().is_some() {
             at(now + Duration::from_millis(33));
+        }
+        if self.set.info_open && !self.info_ready() {
+            at((self.info_at + Self::INFO_WAIT).max(now + Duration::from_millis(50)));
+        }
+        if let Some(t0) = self.edge {
+            at(t0 + Duration::from_millis(700));
+        }
+        if self.nav_at.elapsed() < HOLD {
+            at(self.nav_at + HOLD);
         }
         if self.full || self.media.is_some() {
             at((self.last_move + Duration::from_millis(2600)).max(now + Duration::from_millis(100)));
@@ -992,19 +1106,30 @@ impl App {
         self.wheel -= n * 120;
         let (mx, my) = (self.ui.mx, self.ui.my);
         if self.modal != Modal::None {
-            self.set_scroll = (self.set_scroll - delta as f32 * 0.6).max(0.0);
+            if self.modal == Modal::Keys { &mut self.keys_scroll } else { &mut self.set_scroll }.wheel(-delta as f32 * 0.6);
             return;
         }
         if self.menu.is_some() {
-            self.menu_scroll = (self.menu_scroll - delta as f32 * 0.6).max(0.0);
+            self.menu_scroll.wheel(-delta as f32 * 0.6);
             return;
         }
         if self.set.info_open && mx > self.area().r() {
-            self.info_scroll = (self.info_scroll - delta as f32 * 0.6).max(0.0);
+            self.info_scroll.wheel(-delta as f32 * 0.6);
             return;
         }
         if self.chips.has(mx, my) {
             self.chip_scroll -= delta as f32 * 0.6;
+            return;
+        }
+        if self.volume_zone.has(mx, my) {
+            self.wheel = 0;
+            self.set_volume(self.set.volume + delta as f32 / 120.0 * 0.05, false);
+            return;
+        }
+        if self.rate_zone.has(mx, my) {
+            if n != 0 {
+                self.rate_step(n);
+            }
             return;
         }
         if ctrl {
@@ -1024,15 +1149,14 @@ impl App {
         }
         if n != 0 {
             self.step(-n * self.set.wheel_step as i32);
-            if let Some(p) = self.position() {
-                self.say(format!("{} / {}", fmt_int(p as u64 + 1), fmt_int(self.vis.len() as u64)));
-            }
         }
     }
 
     pub fn toggle_info(&mut self) {
         self.set.info_open = !self.set.info_open;
+        self.panel = None;
         if self.set.info_open {
+            self.info_scroll = Scroll::default();
             self.load_info();
         }
     }
@@ -1094,7 +1218,7 @@ impl App {
             0x7a | 0x0d => self.act(Act::Fullscreen),
             0x70 => {
                 self.modal = Modal::Keys;
-                self.set_scroll = 0.0;
+                self.keys_scroll = Scroll::default();
             }
             0x74 => self.rescan(),
             k if ctrl && k == c('O') => self.act(Act::OpenDialog),
@@ -1114,6 +1238,7 @@ impl App {
             k if k == c('L') => {
                 self.toggle_loop();
             }
+            k if k == c('V') => self.toggle_media(),
             k if k == c('A') => self.filter(|o, _| o.clear()),
             _ => return false,
         }
@@ -1227,18 +1352,22 @@ impl App {
             Some((Item::Audio { title, artist, .. }, _)) => format!("audio {title:?} {artist:?}"),
             Some((Item::Fail(e), _)) => format!("ERRORE {e}"),
         };
-        let m = self.media.as_ref().map(|m| format!(" | {} pos {:.2}/{:.2} paused={} dims={:?}", m.name(), m.pos(), m.dur(), m.paused(), self.media_dims.get()));
+        let m = self.media.as_ref().map(|m| format!(" | {} saltati={} {} pos {:.2}/{:.2} paused={} dims={:?}", m.name(), m.dropped(), if self.lightened() { "leggero" } else { "pieno" }, m.pos(), m.dur(), m.paused(), self.media_dims.get()));
         let ow = self.entry().and_then(|e| self.apps.get(&e.ext)).and_then(|a| a.as_ref()).map(|a| {
             let f = |v: &Vec<openwith::AppItem>| v.iter().map(|x| format!("{}{}", x.name, if x.icon.is_some() { "" } else { "(senza icona)" })).collect::<Vec<_>>().join(", ");
             format!(" | vedi [{}] modifica [{}]", f(&a.view), f(&a.edit))
         });
         format!(
-            "{} | {it}{}{} | {:?}/{} zoom {:.2} anim={} err={:?} labels={:?}",
+            "{} | {it}{}{} | {:?}/{} rotella {} volume {:.2} velocità {} info {} zoom {:.2} anim={} err={:?} labels={:?}",
             self.entry().map(|e| e.name.as_str()).unwrap_or("-"),
             m.unwrap_or_default(),
             ow.unwrap_or_default(),
             self.position().map(|p| p + 1),
             self.vis.len(),
+            self.set.wheel_step,
+            self.set.volume,
+            self.rate,
+            self.panel.as_ref().map_or(0, |p| p.1.len()),
             self.view.zoom,
             self.anim.as_ref().is_some_and(|a| a.bmp.is_some()),
             self.media_err,

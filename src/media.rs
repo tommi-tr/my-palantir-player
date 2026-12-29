@@ -37,9 +37,13 @@ pub trait Player {
     fn volume(&mut self, v: f32, muted: bool);
     fn rate(&mut self, r: f64);
     fn looping(&mut self, on: bool);
-    /// Fotogramma corrente; `size` è lo spazio disponibile in pixel.
-    fn frame(&mut self, g: &Gfx, size: (u32, u32)) -> Option<ID2D1Bitmap1>;
+    /// Fotogramma corrente. `size` è lo spazio disponibile in pixel; `full` chiede tutti quelli
+    /// del video anche quando sono più dello schermo.
+    fn frame(&mut self, g: &Gfx, size: (u32, u32), full: bool) -> Option<ID2D1Bitmap1>;
     fn name(&self) -> &'static str;
+    /// Fotogrammi saltati, per le prove automatiche.
+    #[cfg(feature = "testkit")]
+    fn dropped(&self) -> i64;
 }
 
 pub fn open(path: &Path, ext: &str, video: bool, g: &Gfx) -> std::result::Result<Box<dyn Player>, String> {
@@ -75,6 +79,7 @@ struct MfPlayer {
     soft: Option<(IWICBitmap, (u32, u32))>,
     last: Option<ID2D1Bitmap1>,
     gpu: bool,
+    shown: (u32, u32),
 }
 
 impl MfPlayer {
@@ -102,7 +107,7 @@ impl MfPlayer {
             }
             let f: IMFMediaEngineClassFactory = crate::util::create(&CLSID_MFMediaEngineClassFactory)?;
             let eng: IMFMediaEngineEx = f.CreateInstance(0, &a)?.cast()?;
-            let me = MfPlayer { eng, tex: None, soft: None, last: None, gpu };
+            let me = MfPlayer { eng, tex: None, soft: None, last: None, gpu, shown: (0, 0) };
             // Flusso aperto da noi: nei percorsi possono esserci '#', '%' e altri segni che un URL interpreta.
             let p = path.to_string_lossy();
             let bs = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, PCWSTR(wide(&p).as_ptr()))?;
@@ -225,11 +230,12 @@ impl Player for MfPlayer {
             let _ = self.eng.SetLoop(on);
         }
     }
-    fn frame(&mut self, g: &Gfx, size: (u32, u32)) -> Option<ID2D1Bitmap1> {
+    fn frame(&mut self, g: &Gfx, size: (u32, u32), full: bool) -> Option<ID2D1Bitmap1> {
         if let Status::Ready(Some(n)) = self.status() {
-            // Oltre la misura dello schermo i pixel in più costano soltanto.
-            let sz = if self.gpu { n } else { crate::image_data::fit(n.0, n.1, (size.0.max(64), size.1.max(64))) };
-            if unsafe { self.eng.OnVideoStreamTick() }.is_ok() {
+            let sz = if full { n } else { crate::image_data::fit(n.0, n.1, (size.0.max(64), size.1.max(64))) };
+            let resized = self.last.is_some() && self.shown != sz;
+            if unsafe { self.eng.OnVideoStreamTick() }.is_ok() || resized {
+                self.shown = sz;
                 let _ = self.draw(g, sz);
             }
         }
@@ -237,6 +243,10 @@ impl Player for MfPlayer {
     }
     fn name(&self) -> &'static str {
         "Media Foundation"
+    }
+    #[cfg(feature = "testkit")]
+    fn dropped(&self) -> i64 {
+        unsafe { self.eng.GetStatistics(MF_MEDIA_ENGINE_STATISTIC_FRAMES_DROPPED) }.ok().and_then(|v| i64::try_from(&v).ok()).unwrap_or(-1)
     }
 }
 
@@ -350,7 +360,11 @@ impl Mpv {
                 return None;
             }
             let mut m = Mpv { a, h, rc: std::ptr::null_mut(), st: Status::Loading, video, last: None };
-            let cfg: [(&CStr, &CStr); 11] = [
+            let cfg: [(&CStr, &CStr); 14] = [
+                // Se il computer non tiene il passo si salta un fotogramma, senza perdere il sonoro.
+                (c"framedrop", c"decoder+vo"),
+                (c"zimg-scaler", c"bilinear"),
+                (c"zimg-dither", c"no"),
                 // Senza una scheda audio il video deve comunque scorrere.
                 (c"audio-fallback-to-null", c"yes"),
                 (c"vo", c"libmpv"),
@@ -469,13 +483,13 @@ impl Player for Mpv {
     fn looping(&mut self, on: bool) {
         unsafe { (self.a.set_opt)(self.h, c"loop-file".as_ptr(), if on { c"inf" } else { c"no" }.as_ptr()) };
     }
-    fn frame(&mut self, g: &Gfx, size: (u32, u32)) -> Option<ID2D1Bitmap1> {
+    fn frame(&mut self, g: &Gfx, size: (u32, u32), full: bool) -> Option<ID2D1Bitmap1> {
         if !self.video {
             return None;
         }
         let new = unsafe { (self.a.rc_update)(self.rc) } & 1 != 0;
         if let Some(n) = self.size() {
-            let (w, h) = crate::image_data::fit(n.0, n.1, (size.0.max(64), size.1.max(64)));
+            let (w, h) = if full { n } else { crate::image_data::fit(n.0, n.1, (size.0.max(64), size.1.max(64))) };
             if new || self.last.as_ref().map(|l| l.1) != Some((w, h)) {
                 let mut px = vec![0u8; (w * h * 4) as usize];
                 let mut sz = [w as c_int, h as c_int];
@@ -501,6 +515,10 @@ impl Player for Mpv {
     }
     fn name(&self) -> &'static str {
         "mpv"
+    }
+    #[cfg(feature = "testkit")]
+    fn dropped(&self) -> i64 {
+        self.geti(c"frame-drop-count") + self.geti(c"decoder-frame-drop-count")
     }
 }
 

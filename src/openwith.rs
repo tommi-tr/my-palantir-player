@@ -37,13 +37,13 @@ pub struct Apps {
 
 // Programmi di modifica noti, riconosciuti dal nome mostrato o da quello dell'eseguibile.
 const IMAGE: &[&str] = &[
-    "photoshop", "gimp", "paint", "krita", "affinity", "illustrator", "lightroom", "inkscape", "coreldraw", "corel", "darktable", "rawtherapee",
+    "photoshop", "gimp", "paint", "mspaint", "paintdotnet", "krita", "affinity", "illustrator", "lightroom", "inkscape", "coreldraw", "corel", "darktable", "rawtherapee",
     "capture one", "luminar", "topaz", "artcraft", "canva", "figma", "clip studio", "aseprite", "photoscape", "photodirector", "photopad", "medibang",
     "firealpaca", "sketchbook", "camera raw", "dxo", "on1", "designer", "snagit", "pixelitor", "blender", "indesign", "pixlr", "polarr", "fotor",
     "strumento di cattura", "snipping", "upscayl", "comfyui", "photofiltre", "sai2", "artweaver",
 ];
 const VIDEO: &[&str] = &[
-    "premiere", "after effects", "resolve", "vegas", "capcut", "clipchamp", "shotcut", "kdenlive", "openshot", "filmora", "avidemux", "camtasia",
+    "canva", "snagit", "premiere", "after effects", "resolve", "vegas", "capcut", "clipchamp", "shotcut", "kdenlive", "openshot", "filmora", "avidemux", "camtasia",
     "handbrake", "lightworks", "losslesscut", "artcraft", "media encoder", "powerdirector", "videopad", "hitfilm", "olive", "blender", "topaz", "movavi", "edius", "avid",
 ];
 const AUDIO: &[&str] = &[
@@ -51,16 +51,32 @@ const AUDIO: &[&str] = &[
     "wavepad", "lmms", "ardour", "izotope", "goldwave", "tenacity",
 ];
 const PDF: &[&str] = &[
-    "acrobat", "adobe", "foxit", "pdf-xchange", "nitro", "pdfsam", "sejda", "pdfelement", "pdf24", "libreoffice draw", "illustrator", "affinity",
+    "acrobat", "foxit", "pdf-xchange", "nitro", "pdfsam", "sejda", "pdfelement", "pdf24", "libreoffice draw", "illustrator", "affinity",
     "artcraft", "word", "inkscape", "photoshop", "indesign", "xodo", "pdfgear", "canva", "master pdf", "soda pdf", "icecream",
 ];
 const OFFICE: &[&str] = &[
-    "word", "excel", "powerpoint", "libreoffice", "openoffice", "wps", "onlyoffice", "writer", "calc", "impress", "softmaker", "planmaker", "textmaker", "visio",
+    "winword", "powerpnt", "soffice", "word", "excel", "powerpoint", "libreoffice", "openoffice", "wps", "onlyoffice", "writer", "calc", "impress", "softmaker", "planmaker", "textmaker", "visio",
 ];
 const TEXT: &[&str] = &[
     "notepad", "blocco note", "visual studio", "sublime", "vim", "wordpad", "word", "cursor", "zed", "emacs", "ultraedit", "editplus", "textpad",
     "intellij", "pycharm", "webstorm", "rider", "brackets", "atom", "geany", "typora", "obsidian", "libreoffice writer", "code",
 ];
+// Programmi che mostrano soltanto.
+const BROWSER: &[&str] = &["chrome", "firefox", "edge", "msedge", "brave", "opera", "vivaldi", "chromium", "arc", "zen"];
+const VIEW_IMAGE: &[&str] = &[
+    "foto", "photos", "irfanview", "xnview", "faststone", "honeyview", "imageglass", "nomacs", "jpegview", "acdsee", "qview", "bridge",
+    "visualizzatore foto", "windows photo", "picasa", "digikam",
+];
+const VIEW_VIDEO: &[&str] = &[
+    "vlc", "mpc", "media player", "lettore multimediale", "wmplayer", "film e tv", "movies & tv", "potplayer", "kmplayer", "mpv", "smplayer", "gom",
+    "kodi", "plex", "5kplayer", "quicktime", "foto", "photos",
+];
+const VIEW_AUDIO: &[&str] = &[
+    "vlc", "mpc", "media player", "lettore multimediale", "wmplayer", "foobar", "winamp", "aimp", "musicbee", "itunes", "apple music", "spotify",
+    "groove", "mediamonkey", "potplayer", "mpv", "smplayer", "quicktime",
+];
+const VIEW_PDF: &[&str] = &["sumatra", "okular", "evince", "adobe reader", "calibre", "drawboard"];
+
 const NOISE: &[&str] = &["uninstall", "disinstalla", "help", "guida", "readme", "leggimi", "website", "sito web", "manual", "viewer", "updater", "release notes", "documentation"];
 
 fn known(kind: Kind) -> &'static [&'static str] {
@@ -74,16 +90,46 @@ fn known(kind: Kind) -> &'static [&'static str] {
     }
 }
 
+fn viewers(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Image => VIEW_IMAGE,
+        Kind::Video => VIEW_VIDEO,
+        Kind::Audio => VIEW_AUDIO,
+        Kind::Pdf => VIEW_PDF,
+        _ => &[],
+    }
+}
+
+fn stem(exe: &str) -> String {
+    Path::new(exe).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Ha senso proporre questo programma per questo tipo di file? Windows elenca anche quelli aperti
+/// una volta per sbaglio (un video con Word): se si sa che servono ad altro, si scartano.
+fn fits(name: &str, exe: &str, kind: Kind, recommended: bool) -> bool {
+    let s = stem(exe);
+    let is = |l: &[&str]| matches(name, l) || matches(&s, l);
+    if is(known(kind)) || is(viewers(kind)) || (is(BROWSER) && !matches!(kind, Kind::Office | Kind::Handler)) {
+        return true;
+    }
+    let other = [IMAGE, VIDEO, AUDIO, PDF, OFFICE, TEXT, BROWSER, VIEW_IMAGE, VIEW_VIDEO, VIEW_AUDIO, VIEW_PDF].iter().any(|l| is(l));
+    recommended && !other
+}
+
 /// Il termine deve comparire a inizio parola ("word" non deve trovare "password").
+/// Cerca le parole a inizio parola. Quelle corte devono finire lì: "photos" non è "Photoshop".
 fn matches(name: &str, list: &[&str]) -> bool {
     let n = name.to_lowercase();
-    list.iter().any(|k| n.match_indices(k).any(|(i, _)| i == 0 || !n[..i].chars().next_back().unwrap().is_alphanumeric()))
+    list.iter().any(|k| {
+        n.match_indices(k).any(|(i, _)| {
+            let start = !n[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+            start && (k.len() > 6 || !n[i + k.len()..].starts_with(char::is_alphabetic))
+        })
+    })
 }
 
 pub fn is_editor(name: &str, exe: &str, kind: Kind) -> bool {
-    let stem = Path::new(exe).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let list = known(kind);
-    matches(name, list) || matches(&stem, list) || matches!(stem.to_lowercase().as_str(), "mspaint" | "paintdotnet" | "winword" | "powerpnt" | "soffice" | "code")
+    matches(name, known(kind)) || matches(&stem(exe), known(kind))
 }
 
 struct Installed {
@@ -130,8 +176,8 @@ fn icon_for(exe: &str, loc: &str) -> Option<ImageData> {
     shell_image(Path::new(if Path::new(exe).is_file() { exe } else { loc }), 32, false).ok()
 }
 
-unsafe fn handlers(ext: &str) -> Result<Vec<IAssocHandler>> {
-    let e = SHAssocEnumHandlers(PCWSTR(wide(&format!(".{ext}")).as_ptr()), ASSOC_FILTER_NONE)?;
+unsafe fn handlers(ext: &str, which: ASSOC_FILTER) -> Result<Vec<IAssocHandler>> {
+    let e = SHAssocEnumHandlers(PCWSTR(wide(&format!(".{ext}")).as_ptr()), which)?;
     let mut v = vec![];
     loop {
         let mut h = [None];
@@ -153,10 +199,12 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
     let mut out = Apps::default();
     let mut seen = HashSet::new();
     unsafe {
-        for h in handlers(ext).unwrap_or_default() {
-            let exe = h.GetName().map(|p| take_pwstr(p)).unwrap_or_default();
+        let name_of = |h: &IAssocHandler| h.GetName().map(|p| take_pwstr(p)).unwrap_or_default();
+        let good: HashSet<String> = handlers(ext, ASSOC_FILTER_RECOMMENDED).unwrap_or_default().iter().map(name_of).collect();
+        for h in handlers(ext, ASSOC_FILTER_NONE).unwrap_or_default() {
+            let exe = name_of(&h);
             let name = h.GetUIName().map(|p| take_pwstr(p)).unwrap_or_default();
-            if name.is_empty() || exe.to_lowercase().ends_with(&me) || !seen.insert(name.to_lowercase()) {
+            if name.is_empty() || exe.to_lowercase().ends_with(&me) || !fits(&name, &exe, kind, good.contains(&exe)) || !seen.insert(name.to_lowercase()) {
                 continue;
             }
             seen.insert(exe.to_lowercase());
@@ -167,7 +215,8 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
             if is_editor(&item.name, &exe, kind) { &mut out.edit } else { &mut out.view }.push(item);
         }
         for a in installed() {
-            if !matches(&a.name, known(kind)) || seen.contains(&a.name.to_lowercase()) {
+            let edit = matches(&a.name, known(kind));
+            if !(edit || matches(&a.name, viewers(kind))) || seen.contains(&a.name.to_lowercase()) {
                 continue;
             }
             let launch = match &a.target {
@@ -185,7 +234,7 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
             let icon = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide(&format!("shell:AppsFolder\\{}", a.id)).as_ptr()), None)
                 .and_then(|f| item_image(&f, 32, SIIGBF_ICONONLY))
                 .ok();
-            out.edit.push(AppItem { name: a.name.clone(), icon, launch });
+            if edit { &mut out.edit } else { &mut out.view }.push(AppItem { name: a.name.clone(), icon, launch });
         }
     }
     for v in [&mut out.view, &mut out.edit] {
@@ -202,7 +251,7 @@ pub fn launch(l: &Launch, file: &Path) -> std::result::Result<(), String> {
             Launch::Handler { ext, name } => {
                 let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(p.as_ptr()), None)?;
                 let data: IDataObject = item.BindToHandler(None, &BHID_DataObject)?;
-                for h in handlers(ext)? {
+                for h in handlers(ext, ASSOC_FILTER_NONE)? {
                     if h.GetName().map(|p| take_pwstr(p)).is_ok_and(|n| n == *name) {
                         return h.Invoke(&data);
                     }
@@ -283,5 +332,20 @@ mod tests {
         assert!(!is_editor("Foto", "Photos.exe", Kind::Image));
         assert!(!is_editor("1Password", "1Password.exe", Kind::Office));
         assert!(!is_editor("Google Chrome", "chrome.exe", Kind::Pdf));
+        assert!(!is_editor("Paint", "mspaint.exe", Kind::Video));
+    }
+    #[test]
+    fn only_fitting_programs() {
+        let f = |n, e, k| fits(n, e, k, true);
+        for n in ["Word", "Excel", "Blocco note", "Paint", "Adobe Photoshop 2026", "Microsoft Visual Studio Version Selector"] {
+            assert!(!f(n, "", Kind::Video), "{n}");
+        }
+        for n in ["CapCut", "VLC media player", "Adobe Premiere Pro 2026", "Lettore multimediale", "Google Chrome", "Programma mai visto"] {
+            assert!(f(n, "", Kind::Video), "{n}");
+        }
+        assert!(f("Adobe Photoshop 2026", "", Kind::Image) && f("GIMP 3", "", Kind::Image) && f("ArtCraft", "", Kind::Image));
+        assert!(!f("Word", "WINWORD.EXE", Kind::Image) && f("Word", "WINWORD.EXE", Kind::Office) && !f("VLC", "", Kind::Image));
+        assert!(!f("Adobe Premiere Pro 2026", "", Kind::Pdf));
+        assert!(!fits("Programma mai visto", "", Kind::Video, false));
     }
 }

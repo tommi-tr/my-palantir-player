@@ -3,13 +3,7 @@ use crate::gfx::*;
 use std::collections::HashMap;
 use std::time::Instant;
 
-pub const PANEL: Color = rgb(0x2b2b2b);
-pub const BAR: Color = rgb(0x1f1f1f);
-pub const TEXT: Color = rgb(0xffffff);
-pub const DIM: Color = rgba(0xffffff, 0.62);
-pub const FAINT: Color = rgba(0xffffff, 0.36);
-pub const HOVER: Color = rgba(0xffffff, 0.08);
-pub const LINE: Color = rgba(0xffffff, 0.08);
+pub use crate::theme::*;
 
 pub struct Ui {
     pub mx: f32,
@@ -29,6 +23,79 @@ pub struct Ui {
     tip_at: Instant,
     dt: f32,
     last: Instant,
+}
+
+/// Scorrimento morbido: oltre i bordi cede un poco, come un elastico, e poi torna a posto.
+#[derive(Clone, Copy, Default)]
+pub struct Scroll {
+    pub pos: f32,
+    target: f32,
+    max: f32,
+}
+
+impl Scroll {
+    const GIVE: f32 = 48.0;
+
+    pub fn wheel(&mut self, d: f32) {
+        if self.max <= 0.0 {
+            return;
+        }
+        let t = self.target + d;
+        let over = t - t.clamp(0.0, self.max);
+        self.target = t - over + (over * 0.3).clamp(-Self::GIVE, Self::GIVE);
+    }
+
+    /// Da chiamare a ogni fotogramma, prima di disegnare: dà la posizione da usare.
+    pub fn step(&mut self, ui: &mut Ui) -> f32 {
+        let rest = self.target.clamp(0.0, self.max);
+        self.target += (rest - self.target) * (1.0 - (-ui.dt * 14.0).exp());
+        if (self.target - rest).abs() < 0.3 {
+            self.target = rest;
+        }
+        self.pos += (self.target - self.pos) * (1.0 - (-ui.dt * 24.0).exp());
+        if (self.pos - self.target).abs() < 0.3 {
+            self.pos = self.target;
+        }
+        ui.animating |= self.pos != self.target || self.target != rest;
+        self.pos
+    }
+
+    /// Dopo il disegno si conosce l'altezza vera del contenuto.
+    pub fn fit(&mut self, content: f32, view: f32) {
+        self.max = (content - view).max(0.0);
+    }
+
+    /// Cursore laterale. `track` è la guida: la sua altezza è quella visibile.
+    pub fn bar(&self, g: &Gfx, track: Rect) {
+        if self.max > 0.0 {
+            let h = track.h * track.h / (track.h + self.max);
+            let y = track.y + (track.h - h) * (self.pos / self.max).clamp(0.0, 1.0);
+            g.round(rect(track.x, y, track.w, h), track.w / 2.0, HOVER.a(2.6));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scroll_is_elastic() {
+        let mut ui = Ui::new(EMBER);
+        ui.dt = 0.016;
+        let mut s = Scroll::default();
+        s.wheel(500.0);
+        assert_eq!(s.step(&mut ui), 0.0);
+        s.fit(300.0, 200.0);
+        for _ in 0..20 {
+            s.wheel(72.0);
+            assert!(s.step(&mut ui) <= 100.0 + Scroll::GIVE);
+        }
+        assert!(s.pos > 100.0);
+        for _ in 0..90 {
+            s.step(&mut ui);
+        }
+        assert_eq!(s.pos, 100.0);
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -134,7 +201,7 @@ impl Ui {
         let a = self.hit(id, r);
         if primary {
             g.round(r, 5.0, self.accent.a(1.0 - 0.12 * a.t - if a.held { 0.15 } else { 0.0 }));
-            g.text(r, s, STRONG, Al::C, rgb(0x101010));
+            g.text(r, s, STRONG, Al::C, INK);
         } else {
             g.round(r, 5.0, rgba(0xffffff, 0.07 + 0.05 * a.t - if a.held { 0.05 } else { 0.0 }));
             g.border(r, 5.0, LINE);
@@ -154,7 +221,7 @@ impl Ui {
         if !*on {
             g.border(w, 10.0, rgba(0xffffff, 0.54));
         }
-        let c = if *on { rgb(0x101010) } else { rgba(0xffffff, 0.8) };
+        let c = if *on { INK } else { rgba(0xffffff, 0.8) };
         g.circle(w.x + 10.0 + 20.0 * t, w.cy(), 6.0 + a.t, c);
         a.clicked
     }
@@ -168,6 +235,11 @@ impl Ui {
         g.round(rect(r.x, r.cy() - h / 2.0, r.w, h), h / 2.0, rgba(0xffffff, 0.24));
         g.round(rect(r.x, r.cy() - h / 2.0, r.w * v, h), h / 2.0, self.accent);
         g.circle(x, r.cy(), 5.0 + 3.0 * a.t, self.accent);
+        // Sotto il mouse il cursore si apre come l'occhio dell'icona.
+        if a.t > 0.02 {
+            let (w, h) = (1.8 * a.t, 5.5 * a.t);
+            g.polygon(&[(x - w, r.cy()), (x, r.cy() - h), (x + w, r.cy()), (x, r.cy() + h)], INK);
+        }
         let new = (a.held && r.w > 0.0).then(|| ((self.mx - r.x) / r.w).clamp(0.0, 1.0));
         (new, a)
     }

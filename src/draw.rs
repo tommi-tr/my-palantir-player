@@ -2,8 +2,10 @@
 use crate::app::*;
 use crate::formats::Kind;
 use crate::gfx::*;
+use crate::info::Rows;
+use crate::loader::Key;
 use crate::office::{DocPage, Seg, Shape, What};
-use crate::settings::{Backdrop, Sort};
+use crate::settings::{Backdrop, Sort, Tint};
 use crate::ui::*;
 use crate::update;
 use crate::util::*;
@@ -29,7 +31,7 @@ fn id(s: &str, n: usize) -> u32 {
 impl App {
     pub fn background(&self) -> Color {
         match self.set.backdrop {
-            Backdrop::Dark => rgb(0x141414),
+            Backdrop::Dark => NIGHT,
             Backdrop::Black => rgb(0x000000),
             Backdrop::Gray => rgb(0x3a3a3a),
         }
@@ -61,6 +63,7 @@ impl App {
         self.content(area);
         self.g.unclip();
         self.arrows(area);
+        (self.rate_zone, self.volume_zone) = Default::default();
         self.controls(area, bottom);
         if self.set.info_open {
             self.info_panel(rect(area.r(), area.y, v.w - area.w, area.h));
@@ -93,9 +96,9 @@ impl App {
         }
         if e.kind == Kind::Video {
             if self.media_seen {
-                let px = ((a.w * self.g.scale) as u32, (a.h * self.g.scale) as u32);
+                let (light, px) = (self.lightened(), self.screen());
                 let g = &self.g;
-                if let Some(b) = self.media.as_mut().and_then(|m| m.frame(g, px)) {
+                if let Some(b) = self.media.as_mut().and_then(|m| m.frame(g, px, !light)) {
                     let n = self.natural().unwrap_or((16.0, 9.0, true));
                     let r = self.place(a, n, &self.view);
                     self.stale = None;
@@ -207,7 +210,9 @@ impl App {
             return;
         }
         let (x, y) = (a.cx(), a.cy());
-        self.g.circle(x, y, 36.0, rgba(0x000000, 0.55));
+        // La sfera dell'icona: notte dentro, vetro sul bordo.
+        self.g.circle(x, y, 36.0, NIGHT.a(0.72));
+        self.g.border(rect(x - 36.0, y - 36.0, 72.0, 72.0), 36.0, GLASS.a(0.55));
         self.g.polygon(&[(x - 9.0, y - 14.0), (x + 16.0, y), (x - 9.0, y + 14.0)], TEXT);
     }
 
@@ -217,7 +222,8 @@ impl App {
         for i in 0..8 {
             let k = i as f32 / 8.0;
             let an = t + k * 4.4;
-            self.g.circle(x + an.cos() * 16.0, y + an.sin() * 16.0, 2.2, self.ui.accent.a(0.15 + 0.85 * k));
+            let c = if self.set.tint == Tint::Fire { fire(k) } else { self.ui.accent };
+            self.g.circle(x + an.cos() * 16.0, y + an.sin() * 16.0, 2.2, c.a(0.15 + 0.85 * k));
         }
     }
 
@@ -378,7 +384,7 @@ impl App {
             let r = rect(a.cx() - w / 2.0, a.b() - 54.0 - lift, w, 38.0);
             self.ui.layer = 1;
             self.ui.cover(r);
-            self.g.round(r, 8.0, rgba(0x202020, 0.9));
+            self.g.round(r, 8.0, PANEL.a(0.94));
             self.g.border(r, 8.0, LINE);
             if self.ui.icon(&mut self.g, id("pag", 0), rect(r.x + 4.0, r.y + 4.0, 34.0, 30.0), '\u{E76B}', 12.0, false, "Pagina precedente (Pag↑)") {
                 self.turn(-1);
@@ -395,7 +401,7 @@ impl App {
         self.ui.layer = 1;
         self.ui.cover(r);
         let r = rect(r.x, r.y + (1.0 - t) * 14.0, r.w, r.h);
-        self.g.round(r, 9.0, rgba(0x202020, 0.92 * t));
+        self.g.round(r, 9.0, PANEL.a(0.94 * t));
         self.g.border(r, 9.0, LINE.a(t));
         if t < 0.5 {
             self.ui.layer = 0;
@@ -418,6 +424,7 @@ impl App {
             }
             // Volume
             right -= 92.0;
+            self.volume_zone = rect(right - 40.0, r.y, 132.0, r.h);
             let v = if self.set.muted { 0.0 } else { self.set.volume };
             if let (Some(n), _) = self.ui.slider(&mut self.g, id("volume", 0), rect(right, cy - 14.0, 80.0, 28.0), v) {
                 if (n - v).abs() > 0.004 {
@@ -426,6 +433,9 @@ impl App {
             }
         }
         right -= 40.0;
+        if narrow {
+            self.volume_zone = btn(right);
+        }
         let g = match self.set.volume {
             _ if self.set.muted => '\u{E74F}',
             v if v < 0.01 => '\u{E992}',
@@ -433,18 +443,19 @@ impl App {
             v if v < 0.67 => '\u{E994}',
             _ => '\u{E767}',
         };
-        if self.ui.icon(&mut self.g, id("muto", 0), btn(right), g, 16.0, false, "Volume (↑ ↓), muto (M)") {
+        if self.ui.icon(&mut self.g, id("muto", 0), btn(right), g, 16.0, false, "Volume (rotella, ↑ ↓), muto (M)") {
             self.set_volume(self.set.volume, !self.set.muted);
         }
         // Velocità
         right -= 56.0;
         let b = rect(right, cy - 15.0, 50.0, 30.0);
+        self.rate_zone = rect(b.x, r.y, b.w, r.h);
         let h = self.ui.hit(id("velocita", 0), b);
         self.g.round(b, 5.0, if self.rate_menu { HOVER } else { HOVER.a(h.t) });
         let c = if self.rate != 1.0 { self.ui.accent } else { TEXT };
         self.g.text(b, &format!("{}×", self.rate.to_string().replace('.', ",")), STRONG, Al::C, c);
         if !self.rate_menu {
-            self.ui.tip(id("velocita", 0), b, h.hover, "Velocità (, e .)");
+            self.ui.tip(id("velocita", 0), b, h.hover, "Velocità (rotella, oppure , e .)");
         }
         if h.clicked {
             self.rate_menu = !self.rate_menu;
@@ -476,6 +487,7 @@ impl App {
             self.ui.layer = 2;
             let m = rect(b.cx() - 45.0, r.y - 8.0 - RATES.len() as f32 * 30.0 - 8.0, 90.0, RATES.len() as f32 * 30.0 + 8.0);
             self.ui.cover(m);
+            self.rate_zone = rect(m.x, m.y, m.w, r.b() - m.y);
             self.g.shadow(m, 7.0);
             self.g.round(m, 7.0, PANEL);
             self.g.border(m, 7.0, LINE);
@@ -566,7 +578,7 @@ impl App {
         let gear = rect(right, 5.0, 38.0, TOP - 10.0);
         if self.ui.icon(&mut self.g, id("impostazioni", 0), gear, GEAR, 15.0, self.modal == Modal::Settings, "Impostazioni") {
             self.modal = if self.modal == Modal::Settings { Modal::None } else { Modal::Settings };
-            self.set_scroll = 0.0;
+            self.set_scroll = Scroll::default();
         }
         if matches!(self.upd, crate::app::Upd::Available(_)) {
             self.g.circle(gear.r() - 9.0, gear.y + 8.0, 4.0, self.ui.accent);
@@ -584,13 +596,13 @@ impl App {
         self.g.icon(rect(b.r() - 23.0, b.y, 16.0, b.h), '\u{E70D}', 9.0, c.a(0.7));
         if have && h.hover && !self.ui.down && self.menu.is_none() && self.modal == Modal::None {
             self.menu = Some(Instant::now());
-            self.menu_scroll = 0.0;
+            self.menu_scroll = Scroll::default();
         }
-        // Pallini dei formati, con i due simboli "tutti" e "nessuno" staccati a destra
+        // Pallini dei formati, con i simboli "tutti", "nessuno" e "solo foto e video" staccati a destra
         let left = b.r() + 14.0;
         right -= 8.0;
-        let two = 72.0;
-        let room = (right - left - two - 14.0).max(0.0);
+        let tools = 106.0;
+        let room = (right - left - tools - 14.0).max(0.0);
         let labels: Vec<(String, usize, f32)> =
             self.labels.iter().map(|l| (l.name.clone(), l.count)).collect::<Vec<_>>().into_iter().map(|(n, c)| { let w = self.g.measure(&n, Ts(115, 600)) + 20.0; (n, c, w) }).collect();
         let total: f32 = labels.iter().map(|l| l.2 + 6.0).sum();
@@ -646,7 +658,16 @@ impl App {
             if self.ui.icon(&mut self.g, id("nessuno", 1), rect(sx + 34.0, 8.0, 30.0, TOP - 16.0), UNCHECK, 15.0, false, "Deseleziona tutti") {
                 self.filter(|o, all| *o = all.iter().map(|l| l.name.clone()).collect());
             }
-            self.caption_free = vec![b, rect(start, 0.0, used + 78.0, TOP), rect(gear.x, 0.0, w - gear.x, TOP)];
+            let m = rect(sx + 66.0, 8.0, 32.0, TOP - 16.0);
+            let on = self.only_media();
+            if self.ui.icon(&mut self.g, id("media", 1), m, '\u{E8B9}', 15.0, on, if on { "Mostra di nuovo tutto (V)" } else { "Solo foto e video (V)" }) {
+                self.toggle_media();
+            }
+            // Un triangolino "play" sull'angolo: foto, ma anche video.
+            let (x, y) = (m.cx() + 7.0, m.cy() + 6.0);
+            self.g.circle(x, y, 6.0, if on { BAR.mix(self.ui.accent, 0.22) } else { BAR });
+            self.g.polygon(&[(x - 2.5, y - 4.0), (x + 4.0, y), (x - 2.5, y + 4.0)], if on { self.ui.accent } else { TEXT });
+            self.caption_free = vec![b, rect(start, 0.0, used + 112.0, TOP), rect(gear.x, 0.0, w - gear.x, TOP)];
         } else {
             self.caption_free = vec![b, rect(gear.x, 0.0, w - gear.x, TOP)];
         }
@@ -662,6 +683,7 @@ impl App {
         self.ui.cover(bar);
         self.g.fill(bar, BAR);
         let btn = |x: f32| rect(x, bar.y + 3.0, 34.0, BOTTOM - 6.0);
+        // Ogni cosa ha il suo posto fisso, che ci sia o no: passando da un file all'altro nulla si sposta.
         let mut x = v.w - 40.0;
         if self.ui.icon(&mut self.g, id("schermo", 0), btn(x), if self.full { '\u{E73F}' } else { '\u{E740}' }, 14.0, self.full, "Schermo intero (F)") {
             self.act(Act::Fullscreen);
@@ -674,61 +696,59 @@ impl App {
             self.ui.layer = 0;
             return;
         };
-        if self.natural().is_some() && !self.handler_on {
-            if e.kind != Kind::Office {
-                x -= 36.0;
-                if self.ui.icon(&mut self.g, id("ruota", 0), btn(x), '\u{E7AD}', 14.0, false, "Ruota (R)") {
-                    self.rotate(1);
-                }
-            }
+        x -= 36.0;
+        if matches!(e.kind, Kind::Image | Kind::Video | Kind::Pdf) && self.ui.icon(&mut self.g, id("ruota", 0), btn(x), '\u{E7AD}', 14.0, false, "Ruota (R)") {
+            self.rotate(1);
         }
-        if let (Some(p), false) = (self.percent(), self.handler_on) {
-            x -= 58.0;
+        x -= 58.0;
+        let p = self.percent().filter(|_| !self.handler_on).map(|p| format!("{}%", p.round()));
+        if let Some(p) = self.hold("zoom", e.kind, p) {
             let r = rect(x, bar.y + 3.0, 54.0, BOTTOM - 6.0);
             let h = self.ui.hit(id("zoom", 0), r);
             self.g.round(r, 5.0, HOVER.a(h.t));
-            self.g.text(r, &format!("{}%", p.round()), SMALL, Al::C, TEXT);
+            self.g.text(r, &p, SMALL, Al::C, TEXT);
             self.ui.tip(id("zoom", 0), r, h.hover, "Adatta (0), dimensioni reali (1), Ctrl + rotella");
             if h.clicked {
                 if (self.view.zoom - 1.0).abs() > 0.01 { self.fit() } else { self.actual_size(None) }
             }
         }
         x -= 8.0;
-        // Dati del file
-        let mut facts = vec![];
-        if let Some((w, h)) = self.pixels() {
-            facts.push(format!("{w} × {h}"));
-            if e.kind == Kind::Image && w as u64 * h as u64 >= 1_000_000 {
-                facts.push(format!("{:.1} MP", w as f64 * h as f64 / 1e6).replace('.', ","));
+        // Colonne da destra: posizione, peso, dimensioni, durata. La larghezza è quella del caso più lungo.
+        let total = fmt_int(self.vis.len() as u64);
+        let dims = self.pixels().map(|(w, h)| format!("{w} × {h}"));
+        let time = self.media.as_ref().map(|m| m.dur()).filter(|d| *d > 0.0).map(fmt_time);
+        let mut cols = [
+            (format!("{total} di {total}").replace(|c: char| c.is_ascii_digit(), "0"), self.position().map(|p| format!("{} di {total}", fmt_int(p as u64 + 1))), 0.0),
+            ("0000 MB".into(), Some(fmt_size(e.size)), 0.0),
+            ("00000 × 00000".into(), self.hold("dimensioni", e.kind, dims), 20.0),
+            ("0:00:00".into(), self.hold("durata", e.kind, time), 0.0),
+        ]
+        .map(|(s, v, extra)| (self.g.measure(&s, SMALL) + extra + 22.0, v, extra));
+        // In una finestra stretta il percorso conta più di posizione, peso e durata, in quest'ordine.
+        for i in [0, 1, 3, 2] {
+            if cols.iter().map(|c| c.0).sum::<f32>() > x - 200.0 {
+                cols[i].0 = 0.0;
             }
         }
-        match self.slot().map(|s| &*s.item) {
-            Some(Item::Text(t)) => facts.push(format!("{} righe{}", fmt_int(t.lines.len() as u64), if t.encoding.is_empty() { String::new() } else { format!("  ·  {}", t.encoding) })),
-            _ if self.pages() > 1 => facts.push(format!("{} pagine", self.pages())),
-            _ => {}
-        }
-        if let Some(m) = self.media.as_ref().filter(|m| m.dur() > 0.0) {
-            facts.push(fmt_time(m.dur()));
-        }
-        facts.push(fmt_size(e.size));
-        if let Some(t) = e.mtime {
-            facts.push(format!("Modificato {}", fmt_date(t)));
-        }
-        if let Some(p) = self.position() {
-            facts.push(format!("{} di {}", fmt_int(p as u64 + 1), fmt_int(self.vis.len() as u64)));
-        }
-        let avail = x - 14.0;
-        // Se lo spazio è poco, si rinuncia ai dati meno importanti prima che al percorso.
-        while facts.len() > 1 && facts.iter().map(|f| self.g.measure(f, SMALL) + 22.0).sum::<f32>() > avail * 0.62 {
-            let i = if facts.len() > 2 { facts.len() - 2 } else { 0 };
-            facts.remove(i);
-        }
-        for f in facts.iter().rev() {
-            let w = self.g.measure(f, SMALL);
-            x -= w + 10.0;
-            self.g.text(rect(x, bar.y, w + 2.0, bar.h), f, SMALL, Al::L, DIM);
-            x -= 11.0;
+        for (i, (w, s, extra)) in cols.iter().enumerate() {
+            x -= w;
+            let Some(s) = s.as_ref().filter(|_| *w > 0.0) else { continue };
             self.g.fill(rect(x, bar.y + 11.0, 1.0, bar.h - 22.0), LINE);
+            let mut c = DIM;
+            if let (0, Some(t)) = (i, self.edge) {
+                // Primo o ultimo file: il numero si accende un attimo.
+                let k = 1.0 - t.elapsed().as_secs_f32() / 0.7;
+                if k > 0.0 {
+                    c = DIM.mix(self.ui.accent, k);
+                    self.ui.animating = true;
+                } else {
+                    self.edge = None;
+                }
+            }
+            self.g.text(rect(x + 11.0, bar.y, w - extra - 11.0, bar.h), s, SMALL, Al::L, c);
+            if i == 2 && self.oversize() {
+                self.light_mark(rect(x + w - extra - 6.0, bar.y + 5.0, 22.0, bar.h - 10.0));
+            }
         }
         let p = e.path.to_string_lossy().to_string();
         let r = rect(8.0, bar.y + 3.0, (x - 20.0).max(20.0), bar.h - 6.0);
@@ -744,6 +764,42 @@ impl App {
         self.ui.layer = 0;
     }
 
+    /// Mentre il file nuovo si carica, conserva per un istante il dato del precedente (se dello stesso tipo).
+    fn hold(&mut self, what: &'static str, kind: Kind, v: Option<String>) -> Option<String> {
+        match v {
+            Some(v) => {
+                self.held.insert(what, (kind, v.clone()));
+                Some(v)
+            }
+            None if self.nav_at.elapsed() < HOLD => self.held.get(what).filter(|h| h.0 == kind).map(|h| h.1.clone()),
+            None => None,
+        }
+    }
+
+    /// Segnalino accanto alla risoluzione di un video più grande dello schermo.
+    fn light_mark(&mut self, r: Rect) {
+        let Some(d) = self.pixels() else { return };
+        let light = self.lightened();
+        let s = self.shown_size(d);
+        let tip = if light {
+            format!("Versione leggera: mostrato a {} × {}. Clic: piena risoluzione", s.0, s.1)
+        } else {
+            "Piena risoluzione. Clic: versione leggera".to_string()
+        };
+        let h = self.ui.hit(id("leggero", 0), r);
+        self.g.round(r, 5.0, if light { self.ui.accent.a(0.2 + 0.1 * h.t) } else { HOVER.a(h.t) });
+        self.g.icon(r, '\u{E945}', 12.0, if light { self.ui.accent } else { FAINT });
+        self.ui.tip(id("leggero", 0), r, h.hover, &tip);
+        if h.clicked {
+            if self.full_video || !self.set.light_video {
+                self.full_video = false;
+                self.set.light_video = true;
+            } else {
+                self.full_video = true;
+            }
+        }
+    }
+
     /// Dimensioni in pixel, dove hanno senso.
     fn pixels(&self) -> Option<(u32, u32)> {
         let k = self.entry()?.kind;
@@ -756,45 +812,55 @@ impl App {
         }
     }
 
+    /// Finché i dati del file nuovo non ci sono tutti restano quelli di prima: niente sfarfallio.
+    fn info_rows(&mut self) -> Rows {
+        let Some(e) = self.entry().cloned() else { return vec![] };
+        let key = Key::of(&e, 0);
+        if !self.info_ready() && self.info_at.elapsed() < Self::INFO_WAIT {
+            return self.panel.as_ref().map(|p| p.1.clone()).unwrap_or_default();
+        }
+        let mut rows = vec![("Nome".to_string(), e.name.clone()), ("Tipo".into(), e.label.clone())];
+        if let Some((w, h)) = self.pixels() {
+            let mp = format!("{:.1}", w as f64 * h as f64 / 1e6).replace('.', ",");
+            let mp = if e.kind == Kind::Image { format!("  ({mp} MP)") } else { String::new() };
+            rows.push(("Dimensioni".into(), format!("{} × {} pixel{mp}", fmt_int(w as u64), fmt_int(h as u64))));
+        }
+        if self.pages() > 1 {
+            rows.push(("Pagine".into(), self.pages().to_string()));
+        }
+        if let Some(Item::Text(t)) = self.slot().map(|s| &*s.item) {
+            rows.push(("Righe".into(), fmt_int(t.lines.len() as u64)));
+            rows.push(("Codifica".into(), t.encoding.into()));
+        }
+        rows.push(("Peso".into(), format!("{} ({} byte)", fmt_size(e.size), fmt_int(e.size))));
+        if let Some(t) = e.mtime {
+            rows.push(("Modificato".into(), fmt_date(t)));
+        }
+        if let Some(v) = self.infos.get(&key) {
+            rows.extend(v.iter().filter(|(k, _)| k != "Pagine" || self.pages() < 2).cloned());
+        }
+        if let Some(m) = &self.media {
+            rows.push(("Riproduzione".into(), m.name().into()));
+        }
+        rows.push(("Cartella".into(), e.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
+        self.panel = Some((key, rows.clone()));
+        rows
+    }
+
     fn info_panel(&mut self, r: Rect) {
         self.ui.layer = 1;
         self.ui.cover(r);
-        self.g.fill(r, rgb(0x1c1c1c));
+        self.g.fill(r, SIDE);
         self.g.fill(rect(r.x, r.y, 1.0, r.h), LINE);
         self.g.text(rect(r.x + 18.0, r.y + 12.0, 200.0, 28.0), "Informazioni", Ts(160, 600), Al::L, TEXT);
         if self.ui.icon(&mut self.g, id("chiudi-info", 0), rect(r.r() - 42.0, r.y + 10.0, 32.0, 30.0), '\u{E8BB}', 10.0, false, "Chiudi (I)") {
             self.toggle_info();
         }
-        let Some(e) = self.entry().cloned() else {
-            self.ui.layer = 0;
-            return;
-        };
-        let mut rows = vec![("Nome".to_string(), e.name.clone()), ("Tipo".into(), e.label.clone())];
-        if let Some((w, h)) = self.pixels() {
-            rows.push(("Dimensioni".into(), format!("{} × {} pixel", fmt_int(w as u64), fmt_int(h as u64))));
-        }
-        if self.pages() > 1 {
-            rows.push(("Pagine".into(), self.pages().to_string()));
-        }
-        rows.push(("Peso".into(), format!("{} ({} byte)", fmt_size(e.size), fmt_int(e.size))));
-        if let Some(t) = e.mtime {
-            rows.push(("Ultima modifica".into(), fmt_date(t)));
-        }
-        if let Some(t) = std::fs::metadata(&e.path).ok().and_then(|m| m.created().ok()) {
-            rows.push(("Creato il".into(), fmt_date(t)));
-        }
-        if let Some(m) = &self.media {
-            rows.push(("Riproduzione".into(), m.name().into()));
-        }
-        if let Some((p, v)) = &self.info {
-            if *p == e.path {
-                rows.extend(v.iter().filter(|(k, _)| k != "Pagine" || self.pages() < 2).cloned());
-            }
-        }
-        rows.push(("Cartella".into(), e.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()));
+        let rows = self.info_rows();
         let body = rect(r.x + 1.0, r.y + 50.0, r.w - 1.0, r.h - 50.0);
         self.g.clip(body);
-        let mut y = body.y - self.info_scroll;
+        let y0 = body.y - self.info_scroll.step(&mut self.ui);
+        let mut y = y0;
         for (k, v) in &rows {
             let h = self.g.para_height(v, BODY, r.w - 36.0);
             self.g.text(rect(r.x + 18.0, y, r.w - 36.0, 18.0), k, SMALL, Al::L, DIM);
@@ -802,7 +868,8 @@ impl App {
             y += h + 32.0;
         }
         self.g.unclip();
-        self.info_scroll = self.info_scroll.min((y + self.info_scroll - body.y - body.h).max(0.0));
+        self.info_scroll.fit(y - y0, body.h);
+        self.info_scroll.bar(&self.g, rect(r.r() - 8.0, body.y, 4.0, body.h - 6.0));
         self.ui.layer = 0;
     }
 
@@ -833,7 +900,8 @@ impl App {
         self.g.shadow(m, 8.0);
         self.g.round(m, 8.0, PANEL);
         self.g.border(m, 8.0, LINE);
-        self.menu_scroll = self.menu_scroll.min(rows * rh - list_h);
+        self.menu_scroll.fit(rows * rh, list_h);
+        let scroll = self.menu_scroll.step(&mut self.ui);
         let mut go = None;
         for (c, (title, list)) in [("Visualizza", &a.view), ("Modifica", &a.edit)].into_iter().enumerate() {
             let x = m.x + 6.0 + c as f32 * (cw + 1.0);
@@ -845,7 +913,7 @@ impl App {
             }
             self.g.clip(body);
             for (i, it) in list.iter().enumerate() {
-                let r = rect(x, body.y + i as f32 * rh - self.menu_scroll, cw - 2.0, rh);
+                let r = rect(x, body.y + i as f32 * rh - scroll, cw - 2.0, rh);
                 if r.b() < body.y || r.y > body.b() {
                     continue;
                 }
@@ -867,6 +935,7 @@ impl App {
             }
             self.g.unclip();
         }
+        self.menu_scroll.bar(&self.g, rect(m.r() - 7.0, m.y + head, 4.0, list_h));
         self.g.fill(rect(m.x + 6.0 + cw, m.y + 8.0, 1.0, head + list_h - 8.0), LINE);
         let fy = m.y + head + list_h + 6.0;
         self.g.fill(rect(m.x + 8.0, fy - 3.0, m.w - 16.0, 1.0), LINE);
@@ -915,22 +984,32 @@ impl App {
         let (w, h) = (640f32.min(v.w - 24.0), (v.h - TOP - 32.0).min(660.0));
         let r = rect(v.w / 2.0 - w / 2.0, TOP + (v.h - TOP - h) / 2.0, w, h);
         self.g.shadow(r, 9.0);
-        self.g.round(r, 9.0, rgb(0x262626));
+        self.g.round(r, 9.0, SHEET);
         self.g.border(r, 9.0, LINE);
-        let title = if self.modal == Modal::Settings { "Impostazioni" } else { "Scorciatoie da tastiera" };
-        self.g.text(rect(r.x + 24.0, r.y + 14.0, 400.0, 32.0), title, TITLE, Al::L, TEXT);
+        let keys = self.modal == Modal::Keys;
+        let mut left = r.x + 24.0;
+        if keys {
+            if self.ui.icon(&mut self.g, id("indietro", 0), rect(r.x + 14.0, r.y + 14.0, 34.0, 32.0), '\u{E72B}', 13.0, false, "Torna alle impostazioni") {
+                self.modal = Modal::Settings;
+            }
+            left += 32.0;
+        }
+        let title = if keys { "Scorciatoie da tastiera" } else { "Impostazioni" };
+        self.g.text(rect(left, r.y + 14.0, 400.0, 32.0), title, TITLE, Al::L, TEXT);
         let mut close = self.ui.icon(&mut self.g, id("chiudi", 0), rect(r.r() - 48.0, r.y + 14.0, 34.0, 32.0), '\u{E8BB}', 11.0, false, "Chiudi (Esc)");
         close |= self.ui.pressed && !r.has(self.ui.mx, self.ui.my) && self.ui.my > TOP;
         let body = rect(r.x + 1.0, r.y + 58.0, r.w - 2.0, r.h - 66.0);
         self.g.clip(body);
-        let y0 = body.y - self.set_scroll;
-        let y = if self.modal == Modal::Settings { self.settings_rows(body, y0) } else { self.key_rows(body, y0) };
+        let mut scroll = if keys { self.keys_scroll } else { self.set_scroll };
+        let y0 = body.y - scroll.step(&mut self.ui);
+        let y = if keys { self.key_rows(body, y0) } else { self.settings_rows(body, y0) };
         self.g.unclip();
-        let over = (y - y0 - body.h).max(0.0);
-        self.set_scroll = self.set_scroll.min(over);
-        if over > 0.0 {
-            let th = body.h * body.h / (y - y0);
-            self.g.round(rect(r.r() - 9.0, body.y + (body.h - th) * self.set_scroll / over, 4.0, th), 2.0, rgba(0xffffff, 0.25));
+        scroll.fit(y - y0, body.h);
+        scroll.bar(&self.g, rect(r.r() - 9.0, body.y, 4.0, body.h));
+        if keys {
+            self.keys_scroll = scroll;
+        } else {
+            self.set_scroll = scroll;
         }
         if close {
             self.modal = Modal::None;
@@ -940,10 +1019,12 @@ impl App {
     }
 
     fn key_rows(&mut self, b: Rect, mut y: f32) -> f32 {
-        const K: [(&str, &str); 25] = [
+        const K: [(&str, &str); 28] = [
             ("← →", "File precedente / successivo"),
-            ("Rotella", "Scorre più file insieme"),
+            ("Rotella", "File precedente / successivo (quanti, si sceglie nelle impostazioni)"),
             ("Ctrl + rotella", "Zoom"),
+            ("Rotella sul volume", "Alza / abbassa il volume"),
+            ("Rotella su 1×", "Riproduzione più veloce / più lenta"),
             ("Maiusc + rotella", "Pagine di un documento, righe di un testo"),
             ("Spazio", "Riproduci / pausa (video, audio, GIF)"),
             ("Home   Fine", "Primo / ultimo file"),
@@ -962,6 +1043,7 @@ impl App {
             ("F   F11   Invio", "Schermo intero (Esc per uscire)"),
             ("I", "Informazioni sul file"),
             ("A", "Seleziona tutti i formati"),
+            ("V", "Solo foto e video, oppure di nuovo tutto"),
             ("Ctrl + O", "Apri un file"),
             ("Ctrl + C", "Copia il file"),
             ("Ctrl + E", "Mostra nella cartella"),
@@ -1016,7 +1098,7 @@ impl App {
             } else {
                 self.g.round(q, 5.0, HOVER.a(h.t));
             }
-            self.g.text(q, o, BODY, Al::C, if i == cur { rgb(0x101010) } else { TEXT });
+            self.g.text(q, o, BODY, Al::C, if i == cur { INK } else { TEXT });
             if h.clicked && i != cur {
                 out = Some(i);
             }
@@ -1064,10 +1146,20 @@ impl App {
         if let Some(i) = self.choice(r, "sfondo", &["Scuro", "Nero", "Grigio"], BG.iter().position(|s| *s == self.set.backdrop).unwrap_or(0)) {
             self.set.backdrop = BG[i];
         }
+        let r = self.row(b, y, "Colore", "Il fuoco dell'icona, oppure il colore scelto in Windows");
+        if let Some(i) = self.choice(r, "colore", &["Fuoco", "Windows"], (self.set.tint == Tint::Windows) as usize) {
+            self.set.tint = [Tint::Fire, Tint::Windows][i];
+            self.retint();
+        }
         self.switch(b, y, "Ingrandisci le immagini piccole", "Riempiono la finestra anche se perdono nitidezza", |s| &mut s.upscale);
         self.switch(b, y, "Mantieni lo zoom cambiando file", "Utile per confrontare scatti simili", |s| &mut s.keep_zoom);
 
         self.head(b, y, "Video e audio");
+        let r = self.row(b, y, "Video più grandi dello schermo (4K…)", "Leggera: alla risoluzione dello schermo, più fluida");
+        if let Some(i) = self.choice(r, "leggeri", &["Leggera", "Piena"], !self.set.light_video as usize) {
+            self.set.light_video = i == 0;
+            self.full_video = false;
+        }
         self.switch(b, y, "Avvia subito i video", "", |s| &mut s.autoplay_video);
         self.switch(b, y, "Avvia subito l'audio", "", |s| &mut s.autoplay_audio);
         self.switch(b, y, "Nascondi i comandi durante il video", "", |s| &mut s.autohide);
@@ -1117,7 +1209,7 @@ impl App {
         let r = self.row(b, y, "Scorciatoie da tastiera", "");
         if self.ui.button(&mut self.g, id("tasti", 0), rect(r.r() - 120.0, r.cy() - 15.0, 120.0, 30.0), "Mostra", false) {
             self.modal = Modal::Keys;
-            self.set_scroll = 0.0;
+            self.keys_scroll = Scroll::default();
         }
         (self.ui.mx, self.ui.my) = save;
         *y + 10.0
@@ -1136,7 +1228,7 @@ impl App {
         }
         let w = (self.g.measure(&s, STRONG) + 36.0).min(a.w - 40.0);
         let r = rect(a.cx() - w / 2.0, a.y + 18.0, w, 34.0);
-        self.g.round(r, 8.0, rgba(0x202020, 0.92 * k));
+        self.g.round(r, 8.0, PANEL.a(0.94 * k));
         self.g.border(r, 8.0, LINE.a(k));
         self.g.text(r, &s, STRONG, Al::C, TEXT.a(k));
     }

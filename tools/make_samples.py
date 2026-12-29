@@ -46,6 +46,7 @@ if shutil.which("ffmpeg"):
     ff(*src, "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus", "-shortest", P("23 web.webm"))
     ff(*src, "-c:v", "flv", "-c:a", "libmp3lame", "-ar", "44100", "-shortest", P("24 vecchio.flv"))
     ff(*src, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", P("25 film.mkv"))
+    ff("-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=60:d=4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", P("26 quattro kappa.mp4"))
     scene(600, 600, "Cover").save("/tmp/cover.jpg" if os.name != "nt" else P("cover.tmp.jpg"))
     cov = "/tmp/cover.jpg" if os.name != "nt" else P("cover.tmp.jpg")
     ff("-f", "lavfi", "-i", "sine=330:d=8", "-i", cov, "-map", "0", "-map", "1", "-c:a", "libmp3lame", "-disposition:v", "attached_pic", "-metadata", "title=La Compagnia", "-metadata", "artist=Howard", "-metadata", "album=Terra di Mezzo", P("30 brano.mp3"))

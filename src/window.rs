@@ -83,7 +83,7 @@ pub fn run(set: Settings, file: Option<PathBuf>, loader: Loader, loaded: std::sy
             hInstance: inst,
             hIcon: LoadIconW(Some(inst), PCWSTR(1 as _)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            hbrBackground: CreateSolidBrush(COLORREF(0x141414)),
+            hbrBackground: CreateSolidBrush(COLORREF(0x14100f)),
             lpszClassName: class,
             ..Default::default()
         };

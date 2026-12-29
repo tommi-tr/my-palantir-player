@@ -62,6 +62,10 @@ impl Color {
     pub fn a(self, a: f32) -> Color {
         Color(self.0, self.1, self.2, self.3 * a)
     }
+    pub fn mix(self, o: Color, t: f32) -> Color {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        Color(m(self.0, o.0), m(self.1, o.1), m(self.2, o.2), m(self.3, o.3))
+    }
     pub fn f(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F { r: self.0, g: self.1, b: self.2, a: self.3 }
     }

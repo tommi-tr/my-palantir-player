@@ -20,6 +20,8 @@ Dentro il programma, `F1` mostra tutte le scorciatoie.
 | Documenti | impaginazione propria (`office/`) o gestori di anteprima di Windows (`preview.rs`) |
 | Precaricamento | `loader.rs` |
 
+Colori, forme e tono seguono [IDENTITA.html](IDENTITA.html), ricavata dall'icona (`theme.rs`).
+
 ## Compilare e pubblicare
 
 `cargo build --release` su Windows. Ogni push viene compilato e provato da GitHub Actions.

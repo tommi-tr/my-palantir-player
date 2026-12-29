@@ -19,6 +19,7 @@ mod settings;
 #[cfg(feature = "testkit")]
 mod testkit;
 mod text;
+mod theme;
 mod ui;
 mod update;
 mod util;

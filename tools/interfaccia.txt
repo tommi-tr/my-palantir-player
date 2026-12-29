@@ -28,15 +28,57 @@ shot @u3-impostazioni.png
 wheel -6
 wait 400
 shot @u4-impostazioni.png
+wheel -12
+wait 60
+shot @u4b-elastico.png
+wait 900
+shot @u4c-fermo.png
+click 727 640
+wait 300
+shot @u5b-scorciatoie.png
+click 211 90
+wait 500
+shot @u5c-ritorno.png
 key 1b
 key 70
 wait 400
 shot @u5-tasti.png
 key 1b
 key 49
-wait 900
+wait 1200
 shot @u6-info.png
+wheel -1
+shot @u6b-info-subito.png
+wait 1200
+shot @u6c-info-dopo.png
+wheel 1
 key 49
+key 56
+ready
+wait 300
+log solo foto e video
+shot @u7b-media.png
+key 56
+ready
+log di nuovo tutto
+open @media/26 quattro kappa.mp4
+ready
+wait 1500
+log 4K alleggerito
+move 820 600
+wait 300
+wheel -4
+log volume abbassato con la rotella
+move 645 600
+wait 100
+wheel 2
+wait 300
+log velocità alzata con la rotella
+shot @u9-4k.png
+wait 1500
+log 4K dopo qualche secondo
+open @media/01 foto grande.jpg
+ready
 click 160 22
 ready
 wait 400
