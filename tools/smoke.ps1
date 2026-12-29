@@ -49,6 +49,11 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'$out\w12-apricon-s
 Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
 python -c "from PIL import Image; o = Image.open(r'$m\02 ruotata.jpeg').getexif().get(274); print('orientamento salvato chiudendo:', o); raise SystemExit(o != 3)"
 if ($LASTEXITCODE) { Write-Host '::error::rotazione persa chiudendo subito'; $male = 1 }
+# Un video ruotato mentre va, chiudendo subito: la rotazione deve restare nel file.
+Run chiusura "$m\20 filmato #1.mp4" @('ready', 'key 20', 'wait 700', 'key 52', 'quit') 60
+$r = "$(ffprobe -v error -select_streams v:0 -show_entries stream_side_data=rotation -of csv=p=0 "$m\20 filmato #1.mp4")".Trim(',', ' ')
+Write-Host "orientamento del video salvato chiudendo: $r"
+if ($r -ne '-90') { Write-Host '::error::rotazione del video persa chiudendo subito'; $male = 1 }
 # Le anteprime di Windows vivono in una finestra a parte: si fotografa lo schermo.
 Remove-Item Env:PALANTIR_SCRIPT
 $p = Start-Process $exe -ArgumentList "`"$m\47 ricco.rtf`"" -PassThru

@@ -40,6 +40,10 @@ pub trait Player {
     /// Fotogramma corrente. `size` è lo spazio disponibile in pixel; `full` chiede tutti quelli
     /// del video anche quando sono più dello schermo.
     fn frame(&mut self, g: &Gfx, size: (u32, u32), full: bool) -> Option<ID2D1Bitmap1>;
+    /// Quarti di giro in senso orario da dare al fotogramma per vederlo dritto. Le dimensioni in `status` ne tengono già conto.
+    fn turn(&self) -> u8 {
+        0
+    }
     fn name(&self) -> &'static str;
     /// Fotogrammi saltati, per le prove automatiche.
     #[cfg(feature = "testkit")]
@@ -108,10 +112,9 @@ impl MfPlayer {
             let f: IMFMediaEngineClassFactory = crate::util::create(&CLSID_MFMediaEngineClassFactory)?;
             let eng: IMFMediaEngineEx = f.CreateInstance(0, &a)?.cast()?;
             let me = MfPlayer { eng, tex: None, soft: None, last: None, gpu, shown: (0, 0) };
-            // Lasciando scrivere gli altri, una rotazione si salva senza fermare il video.
             // Flusso aperto da noi: nei percorsi possono esserci '#', '%' e altri segni che un URL interpreta.
             let p = path.to_string_lossy();
-            let bs = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_ALLOW_WRITE_SHARING, PCWSTR(wide(&p).as_ptr()))?;
+            let bs = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, PCWSTR(wide(&p).as_ptr()))?;
             me.eng.SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC)?;
             me.eng.SetSourceFromByteStream(&bs, &BSTR::from(&*p))?;
             Ok(me)
@@ -361,7 +364,9 @@ impl Mpv {
                 return None;
             }
             let mut m = Mpv { a, h, rc: std::ptr::null_mut(), st: Status::Loading, video, last: None };
-            let cfg: [(&CStr, &CStr); 14] = [
+            let cfg: [(&CStr, &CStr); 15] = [
+                // Disegnando in memoria mpv sbaglia i video girati: l'orientamento lo applichiamo noi (`turn`).
+                (c"video-rotate", c"no"),
                 // Se il computer non tiene il passo si salta un fotogramma, senza perdere il sonoro.
                 (c"framedrop", c"decoder+vo"),
                 (c"zimg-scaler", c"bilinear"),
@@ -443,8 +448,8 @@ impl Player for Mpv {
             }
         }
         if self.video && self.st != Status::Failed {
-            if let Some(s) = self.size() {
-                self.st = Status::Ready(Some(s));
+            if let Some((w, h)) = self.size() {
+                self.st = Status::Ready(Some(if self.turn() % 2 == 1 { (h, w) } else { (w, h) }));
             }
         }
         self.st
@@ -490,6 +495,7 @@ impl Player for Mpv {
         }
         let new = unsafe { (self.a.rc_update)(self.rc) } & 1 != 0;
         if let Some(n) = self.size() {
+            let size = if self.turn() % 2 == 1 { (size.1, size.0) } else { size };
             let (w, h) = if full { n } else { crate::image_data::fit(n.0, n.1, (size.0.max(64), size.1.max(64))) };
             if new || self.last.as_ref().map(|l| l.1) != Some((w, h)) {
                 let mut px = vec![0u8; (w * h * 4) as usize];
@@ -513,6 +519,9 @@ impl Player for Mpv {
             }
         }
         self.last.as_ref().map(|l| l.0.clone())
+    }
+    fn turn(&self) -> u8 {
+        (self.geti(c"video-dec-params/rotate").rem_euclid(360) / 90) as u8
     }
     fn name(&self) -> &'static str {
         "mpv"

@@ -236,8 +236,8 @@ pub struct App {
     pub path_rect: Rect,
     /// Punto a cui riprendere un video chiuso un attimo per rinominarlo.
     resume: Option<f64>,
-    /// Quarti di giro già salvati nel video, che la copia aperta adesso non sa ancora.
-    pub saved_rot: u8,
+    /// Programma da avviare appena la rotazione è nel file: deve trovarlo già girato.
+    launching: Option<(Launch, String, PathBuf)>,
 }
 
 /// Un avviso lungo resta il tempo di leggerlo.
@@ -335,7 +335,7 @@ impl App {
             editing: None,
             path_rect: Rect::default(),
             resume: None,
-            saved_rot: 0,
+            launching: None,
         }
     }
 
@@ -557,7 +557,6 @@ impl App {
         self.editing = None;
         self.no_thumb = None;
         self.resume = None;
-        self.saved_rot = 0;
         self.media = None;
         self.media_err = None;
         self.media_dims.set(Status::Loading);
@@ -862,7 +861,7 @@ impl App {
             self.settled();
             dirty = true;
         }
-        if self.turning.as_ref().is_some_and(|t| t.3.elapsed() >= SAVE_ROTATION) {
+        if self.turning.as_ref().is_some_and(|t| !crate::rotate::video(&t.1) && t.3.elapsed() >= SAVE_ROTATION) {
             self.save_rotation();
         }
         dirty |= self.tick_media();
@@ -950,7 +949,7 @@ impl App {
         if let Some((s, t0)) = &self.toast {
             at(*t0 + Duration::from_millis(toast_ms(s) as u64));
         }
-        if let Some(t) = &self.turning {
+        if let Some(t) = self.turning.as_ref().filter(|t| !crate::rotate::video(&t.1)) {
             at(t.3 + SAVE_ROTATION);
         }
         if let Some((_, _, t0)) = &self.stale {
@@ -1371,13 +1370,22 @@ impl App {
     }
 
     pub fn launch(&mut self, l: Launch, name: String) {
-        let Some(e) = self.entry() else { return };
-        let (tx, p) = (self.tx.clone(), e.path.clone());
+        let Some(p) = self.entry().map(|e| e.path.clone()) else { return };
         if let Some(m) = &mut self.media {
             m.pause();
         }
         self.menu = None;
         self.say(tx::OPENING.with(&[&name]));
+        self.save_rotation();
+        if self.ops.busy() {
+            self.launching = Some((l, name, p));
+        } else {
+            self.start_app(l, name, p);
+        }
+    }
+
+    fn start_app(&self, l: Launch, name: String, p: PathBuf) {
+        let tx = self.tx.clone();
         std::thread::spawn(move || {
             if !openwith::launch(&l, &p) {
                 let _ = tx.send(Msg::Toast(tx::OPEN_FAILED.with(&[&name])));
@@ -1393,15 +1401,13 @@ impl App {
         let Some(e) = self.entry() else { return };
         let (path, playable) = (e.path.clone(), matches!(e.kind, Kind::Video | Kind::Audio));
         crate::pdf::close(&path);
-        if playable {
+        if playable && self.media.is_some() {
             let (at, on) = self.media.as_ref().map_or((0.0, false), |m| (m.pos(), !m.paused() && !m.ended()));
             self.media = None;
             self.media_seen = false;
             self.media_dims.set(Status::Loading);
             self.settle = None;
             self.resume = (at > 0.0).then_some(at);
-            // Riaperto, il video sarà già girato di suo.
-            self.view.rot = (self.view.rot + 4 - std::mem::take(&mut self.saved_rot)) % 4;
             self.started = on;
         }
         if self.handler_on {
@@ -1471,6 +1477,9 @@ impl App {
             Some(Undo::Rotate(path, ext, turns)) => {
                 if self.entry().is_some_and(|e| e.path == path) {
                     self.view = View { rot: (self.view.rot + turns) % 4, ..Default::default() };
+                    if crate::rotate::video(&ext) {
+                        self.release();
+                    }
                 }
                 self.ops.send(Op::Rotate { path, ext, turns }, true);
             }
@@ -1506,10 +1515,15 @@ impl App {
         }
     }
 
+    /// Una foto si salva dopo un istante. Un video, che in riproduzione è bloccato, quando lo si lascia:
+    /// così non si interrompe mai.
     pub fn save_rotation(&mut self) {
         let Some((path, ext, n, _)) = self.turning.take() else { return };
         let turns = n.rem_euclid(4) as u8;
         if turns != 0 {
+            if crate::rotate::video(&ext) && self.entry().is_some_and(|e| e.path == path) {
+                self.release();
+            }
             self.ops.send(Op::Rotate { path, ext, turns }, false);
         }
     }
@@ -1576,6 +1590,15 @@ impl App {
                     self.undo.push(Undo::Rotate(path, ext, turns));
                 }
                 self.say(e);
+            }
+        }
+        if !self.ops.busy() {
+            // Il video lasciato per scriverci dentro riprende da dov'era.
+            if self.media.is_none() && self.media_err.is_none() && self.entry().is_some_and(|e| e.kind == Kind::Video) {
+                self.reopen();
+            }
+            if let Some((l, n, p)) = self.launching.take() {
+                self.start_app(l, n, p);
             }
         }
         if self.undo.len() > 200 {
@@ -1649,12 +1672,8 @@ impl App {
         let Some(i) = self.all.iter().position(|e| e.path == path) else { return };
         let Some(e) = Entry::from_path(path) else { return };
         if self.cur == Some(i) && e.kind == Kind::Video {
-            // Il video continua com'è, girato a schermo: il file nuovo si leggerà la prossima volta.
-            if self.media.is_some() {
-                self.saved_rot = (self.saved_rot + turns) % 4;
-            } else {
-                self.view.rot = (self.view.rot + 4 - turns) % 4;
-            }
+            // Riaperto, il video è già girato di suo.
+            self.view.rot = (self.view.rot + 4 - turns) % 4;
             self.all[i] = e;
             self.cache.retain(|k, _| k.path != path);
             self.schedule();
@@ -1754,7 +1773,6 @@ impl App {
         self.stale = None;
         self.icon = decode::from_memory(include_bytes!("../assets/palantir.png"), None, Some(1)).ok().and_then(|i| self.g.upload(&i).ok());
         let started = self.started;
-        self.view.rot = (self.view.rot + 4 - self.saved_rot) % 4;
         self.stop();
         self.started = started;
         self.settle = Some(Instant::now());
@@ -1763,7 +1781,7 @@ impl App {
 
     #[cfg(feature = "testkit")]
     pub fn working(&self) -> bool {
-        self.ops.busy() || self.scanning || self.turning.is_some() || self.refresh_at.is_some() || self.slot().is_none() && self.entry().is_some()
+        self.ops.busy() || self.scanning || self.turning.as_ref().is_some_and(|t| !crate::rotate::video(&t.1)) || self.refresh_at.is_some() || self.slot().is_none() && self.entry().is_some()
     }
 
     #[cfg(feature = "testkit")]

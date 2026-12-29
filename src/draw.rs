@@ -116,7 +116,9 @@ impl App {
                     let n = self.natural().unwrap_or((16.0, 9.0, true));
                     let r = self.place(a, n, &self.view);
                     self.stale = None;
-                    self.picture(&b, r, self.view.rot, n);
+                    let t = self.media.as_ref().map_or(0, |m| m.turn());
+                    let n = if t % 2 == 1 { (n.1, n.0, n.2) } else { n };
+                    self.picture(&b, r, (self.view.rot + t) % 4, n);
                     return self.play_badge(a);
                 }
             }
@@ -868,8 +870,7 @@ impl App {
     fn pixels(&self) -> Option<(u32, u32)> {
         let k = self.entry()?.kind;
         if let (Kind::Video, crate::media::Status::Ready(Some(d))) = (k, self.media_dims.get()) {
-            // Già salvato girato: valgono le misure nuove, anche se la copia aperta ha le vecchie.
-            return Some(if self.saved_rot % 2 == 1 { (d.1, d.0) } else { d });
+            return Some(d);
         }
         match &*self.slot()?.item {
             Item::Img { fw, fh, .. } if k == Kind::Image => Some((*fw, *fh)),
@@ -1019,6 +1020,7 @@ impl App {
             if h.clicked {
                 self.menu = None;
                 if i == 0 {
+                    self.save_rotation();
                     self.act(Act::OpenWithDialog(e.path.clone()));
                 } else {
                     self.reveal();

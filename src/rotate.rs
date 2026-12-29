@@ -543,7 +543,7 @@ fn film_write<F: Read + Write + Seek>(f: &mut F, plan: &[(u64, [u8; 36], [u8; 36
     })
 }
 
-/// Il video può essere in riproduzione: si scrive senza fermarlo.
+/// Il lettore impiega un istante a lasciare il video: si riprova, ma non per sempre.
 fn film(path: &Path, turns: u8) -> Result<(), Text> {
     let start = std::time::Instant::now();
     let mut f = loop {

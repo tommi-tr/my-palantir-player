@@ -650,6 +650,13 @@ unsafe extern "system" fn proc(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             return zero;
         }
         WM_QUERYENDSESSION => save_state(hwnd),
+        // Si spegne il computer: una rotazione in attesa non va persa.
+        WM_ENDSESSION if w.0 != 0 => {
+            with(|a| {
+                a.save_rotation();
+                a.ops.finish();
+            });
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             return zero;
