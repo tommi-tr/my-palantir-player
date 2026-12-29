@@ -611,11 +611,12 @@ impl App {
             let h = self.ui.hit(id("pallino", i), r);
             let over = h.hover && clip.has(self.ui.mx, self.ui.my);
             if on {
-                self.g.round(r, 7.0, self.ui.accent.a(0.88 + 0.12 * h.t));
-                self.g.text(r, n, Ts(115, 600), Al::C, rgb(0x101010));
+                self.g.round(r, 7.0, self.ui.accent.a(0.2 + 0.1 * h.t));
+                self.g.border(r, 7.0, self.ui.accent.a(0.55));
+                self.g.text(r, n, Ts(115, 600), Al::C, TEXT);
             } else {
-                self.g.round(r, 7.0, rgba(0xffffff, 0.03 + 0.05 * h.t));
-                self.g.border(r, 7.0, rgba(0xffffff, 0.16));
+                self.g.round(r, 7.0, rgba(0xffffff, 0.06 * h.t));
+                self.g.border(r, 7.0, rgba(0xffffff, 0.12));
                 self.g.text(r, n, Ts(115, 600), Al::C, FAINT);
             }
             self.ui.tip(id("pallino", i), r, over, &format!("{} file. Clic: {}. Doppio clic: solo questo", fmt_int(*c as u64), if on { "nascondi" } else { "mostra" }));

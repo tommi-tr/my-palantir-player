@@ -62,7 +62,7 @@ fn decode(b: &[u8]) -> (String, &'static str) {
     match std::str::from_utf8(b) {
         Ok(s) => (s.into(), "UTF-8"),
         // Un carattere tagliato a metà dal limite di lettura non cambia la codifica.
-        Err(e) if e.valid_up_to() + 4 > b.len() => (String::from_utf8_lossy(b).into(), "UTF-8"),
+        Err(e) if e.error_len().is_none() => (String::from_utf8_lossy(b).into(), "UTF-8"),
         Err(_) => (b.iter().map(|c| cp1252(*c)).collect(), "Windows-1252"),
     }
 }

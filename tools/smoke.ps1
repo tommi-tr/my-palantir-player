@@ -25,4 +25,4 @@ foreach ($f in $files) {
 }
 $lines += 'quit'
 Run formati $files[0].FullName $lines
-Remove-Item -Recurse -Force $m\*.x -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $m, "$out\appdata"

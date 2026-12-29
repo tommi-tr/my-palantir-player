@@ -165,6 +165,10 @@ pub fn run(set: Settings, file: Option<PathBuf>, loader: Loader, loaded: std::sy
             if dirty {
                 // Present attende il monitor: il ritmo è quello giusto da sé.
                 redraw(hwnd);
+                if IsIconic(hwnd).as_bool() || with(|a| a.g.hidden.get()).unwrap_or(false) {
+                    // Nessuno guarda: niente corse a vuoto.
+                    MsgWaitForMultipleObjectsEx(None, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                }
                 continue;
             }
             let ms = wait.map(|d| d.as_millis() as u32 + 1).unwrap_or(u32::MAX);

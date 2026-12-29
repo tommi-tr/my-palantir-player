@@ -416,7 +416,7 @@ pub fn from_hbitmap(hb: HBITMAP) -> Result<ImageData> {
         let mut bm = BITMAP::default();
         GetObjectW(hb.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as _));
         let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
-        if w <= 0 || h <= 0 {
+        if w <= 1 || h <= 1 {
             return Err(E_FAIL.into());
         }
         let mut bi = BITMAPINFO {

@@ -97,6 +97,8 @@ pub struct Gfx {
     pub dw: IDWriteFactory,
     pub scale: f32,
     pub size: (u32, u32),
+    /// Finestra coperta o ridotta: Present non attende più il monitor.
+    pub hidden: std::cell::Cell<bool>,
     swap: IDXGISwapChain1,
     target: Option<ID2D1Bitmap1>,
     brush: ID2D1SolidColorBrush,
@@ -180,7 +182,7 @@ impl Gfx {
                 pick_family(&dw, &["Segoe Fluent Icons", "Segoe MDL2 Assets"]),
                 pick_family(&dw, &["Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New"]),
             ];
-            let mut g = Gfx { d3d, ctx, video, dc, dw, scale, size, swap, target: None, brush, formats: HashMap::new(), families };
+            let mut g = Gfx { d3d, ctx, video, dc, dw, scale, size, hidden: Default::default(), swap, target: None, brush, formats: HashMap::new(), families };
             g.make_target()?;
             Ok(g)
         }
@@ -235,7 +237,9 @@ impl Gfx {
     pub fn end(&self) -> Result<()> {
         unsafe {
             self.dc.EndDraw(None, None)?;
-            self.swap.Present(1, DXGI_PRESENT(0)).ok()
+            let r = self.swap.Present(1, DXGI_PRESENT(0));
+            self.hidden.set(r == DXGI_STATUS_OCCLUDED);
+            r.ok()
         }
     }
 
@@ -297,8 +301,6 @@ impl Gfx {
             s.EndFigure(D2D1_FIGURE_END_CLOSED);
             if s.Close().is_ok() {
                 self.dc.FillGeometry(&g, self.col(c), None);
-                // Il contorno ammorbidisce gli spigoli.
-                self.dc.DrawGeometry(&g, self.col(c), 1.5, None);
             }
         }
     }
