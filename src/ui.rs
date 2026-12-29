@@ -1,0 +1,223 @@
+//! Interfaccia "immediata": ogni fotogramma ridisegna i controlli e ne legge subito l'esito.
+use crate::gfx::*;
+use std::collections::HashMap;
+use std::time::Instant;
+
+pub const PANEL: Color = rgb(0x2b2b2b);
+pub const BAR: Color = rgb(0x1f1f1f);
+pub const TEXT: Color = rgb(0xffffff);
+pub const DIM: Color = rgba(0xffffff, 0.62);
+pub const FAINT: Color = rgba(0xffffff, 0.36);
+pub const HOVER: Color = rgba(0xffffff, 0.08);
+pub const LINE: Color = rgba(0xffffff, 0.08);
+
+pub struct Ui {
+    pub mx: f32,
+    pub my: f32,
+    pub down: bool,
+    pub pressed: bool,
+    pub released: bool,
+    pub accent: Color,
+    pub animating: bool,
+    pub layer: u8,
+    pub active: u32,
+    anims: HashMap<u32, f32>,
+    covers: Vec<(u8, Rect)>,
+    next_covers: Vec<(u8, Rect)>,
+    tip: Option<(u32, String, Rect)>,
+    tip_id: u32,
+    tip_at: Instant,
+    dt: f32,
+    last: Instant,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Resp {
+    pub hover: bool,
+    pub held: bool,
+    pub clicked: bool,
+    pub t: f32,
+}
+
+impl Ui {
+    pub fn new(accent: Color) -> Ui {
+        Ui {
+            mx: -1e4,
+            my: -1e4,
+            down: false,
+            pressed: false,
+            released: false,
+            accent,
+            animating: false,
+            layer: 0,
+            active: 0,
+            anims: HashMap::new(),
+            covers: vec![],
+            next_covers: vec![],
+            tip: None,
+            tip_id: 0,
+            tip_at: Instant::now(),
+            dt: 0.0,
+            last: Instant::now(),
+        }
+    }
+
+    pub fn begin(&mut self) {
+        self.dt = self.last.elapsed().as_secs_f32().min(0.05);
+        self.last = Instant::now();
+        self.animating = false;
+        self.layer = 0;
+        self.covers = std::mem::take(&mut self.next_covers);
+        self.tip = None;
+    }
+
+    pub fn end(&mut self) {
+        if self.released {
+            self.active = 0;
+        }
+        self.pressed = false;
+        self.released = false;
+    }
+
+    /// Dichiara un'area sovrapposta: i controlli dei livelli inferiori lì sotto non rispondono.
+    pub fn cover(&mut self, r: Rect) {
+        self.next_covers.push((self.layer, r));
+    }
+
+    pub fn over(&self, r: Rect) -> bool {
+        r.has(self.mx, self.my) && !self.covers.iter().any(|c| c.0 > self.layer && c.1.has(self.mx, self.my))
+    }
+
+    /// Valore che si avvicina dolcemente a `target`.
+    pub fn anim(&mut self, id: u32, target: f32) -> f32 {
+        let v = self.anims.entry(id).or_insert(target);
+        let k = 1.0 - (-self.dt * 18.0).exp();
+        *v += (target - *v) * k;
+        if (*v - target).abs() < 0.01 {
+            *v = target;
+        } else {
+            self.animating = true;
+        }
+        *v
+    }
+
+    pub fn hit(&mut self, id: u32, r: Rect) -> Resp {
+        let hover = self.over(r) && (self.active == 0 || self.active == id);
+        if hover && self.pressed && self.active == 0 {
+            self.active = id;
+        }
+        let held = self.active == id && self.down;
+        let clicked = self.active == id && self.released && hover;
+        let t = self.anim(id, if hover { 1.0 } else { 0.0 });
+        Resp { hover, held, clicked, t }
+    }
+
+    pub fn tip(&mut self, id: u32, r: Rect, hover: bool, s: &str) {
+        if hover && !self.down {
+            self.tip = Some((id, s.into(), r));
+        }
+    }
+
+    /// Pulsante con sola icona.
+    #[allow(clippy::too_many_arguments)]
+    pub fn icon(&mut self, g: &mut Gfx, id: u32, r: Rect, glyph: char, size: f32, on: bool, tip: &str) -> bool {
+        let a = self.hit(id, r);
+        let bg = if on { self.accent.a(0.22) } else { HOVER.a(a.t) };
+        g.round(r, 5.0, bg);
+        let c = if on { self.accent } else { TEXT.a(if a.held { 0.6 } else { 0.75 + 0.25 * a.t }) };
+        g.icon(r, glyph, size, c);
+        self.tip(id, r, a.hover, tip);
+        a.clicked
+    }
+
+    pub fn button(&mut self, g: &mut Gfx, id: u32, r: Rect, s: &str, primary: bool) -> bool {
+        let a = self.hit(id, r);
+        if primary {
+            g.round(r, 5.0, self.accent.a(1.0 - 0.12 * a.t - if a.held { 0.15 } else { 0.0 }));
+            g.text(r, s, STRONG, Al::C, rgb(0x101010));
+        } else {
+            g.round(r, 5.0, rgba(0xffffff, 0.07 + 0.05 * a.t - if a.held { 0.05 } else { 0.0 }));
+            g.border(r, 5.0, LINE);
+            g.text(r, s, BODY, Al::C, TEXT);
+        }
+        a.clicked
+    }
+
+    pub fn toggle(&mut self, g: &mut Gfx, id: u32, r: Rect, on: &mut bool) -> bool {
+        let a = self.hit(id, r);
+        if a.clicked {
+            *on = !*on;
+        }
+        let t = self.anim(id ^ 0x8000_0000, if *on { 1.0 } else { 0.0 });
+        let w = rect(r.r() - 42.0, r.cy() - 10.0, 40.0, 20.0);
+        g.round(w, 10.0, if *on { self.accent } else { rgba(0xffffff, 0.06 + 0.04 * a.t) });
+        if !*on {
+            g.border(w, 10.0, rgba(0xffffff, 0.54));
+        }
+        let c = if *on { rgb(0x101010) } else { rgba(0xffffff, 0.8) };
+        g.circle(w.x + 10.0 + 20.0 * t, w.cy(), 6.0 + a.t, c);
+        a.clicked
+    }
+
+    /// Cursore orizzontale; restituisce il nuovo valore (0-1) mentre lo si trascina.
+    pub fn slider(&mut self, g: &mut Gfx, id: u32, r: Rect, v: f32) -> (Option<f32>, Resp) {
+        let a = self.hit(id, r);
+        let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let x = r.x + r.w * v;
+        let h = 4.0 + 1.0 * a.t;
+        g.round(rect(r.x, r.cy() - h / 2.0, r.w, h), h / 2.0, rgba(0xffffff, 0.24));
+        g.round(rect(r.x, r.cy() - h / 2.0, r.w * v, h), h / 2.0, self.accent);
+        g.circle(x, r.cy(), 5.0 + 3.0 * a.t, self.accent);
+        let new = (a.held && r.w > 0.0).then(|| ((self.mx - r.x) / r.w).clamp(0.0, 1.0));
+        (new, a)
+    }
+
+    pub fn draw_tip(&mut self, g: &mut Gfx, view: Rect) {
+        let Some((id, s, r)) = self.tip.take() else {
+            self.tip_id = 0;
+            return;
+        };
+        if id != self.tip_id {
+            self.tip_id = id;
+            self.tip_at = Instant::now();
+        }
+        if s.is_empty() {
+            return;
+        }
+        if self.tip_at.elapsed().as_millis() < 500 {
+            self.animating = true;
+            return;
+        }
+        let w = g.measure(&s, SMALL) + 18.0;
+        let x = (r.cx() - w / 2.0).clamp(6.0, (view.w - w - 6.0).max(6.0));
+        let y = if r.b() + 38.0 < view.h { r.b() + 8.0 } else { r.y - 36.0 };
+        let b = rect(x, y, w, 28.0);
+        g.shadow(b, 5.0);
+        g.round(b, 5.0, PANEL);
+        g.border(b, 5.0, LINE);
+        g.text(b, &s, SMALL, Al::C, TEXT);
+    }
+}
+
+/// Accorcia il percorso al centro, conservando inizio e nome del file.
+pub fn ellipsize_path(g: &mut Gfx, s: &str, ts: Ts, w: f32) -> String {
+    if g.measure(s, ts) <= w {
+        return s.into();
+    }
+    let ch: Vec<char> = s.chars().collect();
+    let make = |keep: usize| {
+        let a = keep / 3;
+        let b = keep - a;
+        format!("{}…{}", ch[..a].iter().collect::<String>(), ch[ch.len() - b..].iter().collect::<String>())
+    };
+    let (mut lo, mut hi) = (0, ch.len().saturating_sub(1));
+    while lo < hi {
+        let m = (lo + hi).div_ceil(2);
+        if g.measure(&make(m), ts) <= w {
+            lo = m;
+        } else {
+            hi = m - 1;
+        }
+    }
+    make(lo)
+}
