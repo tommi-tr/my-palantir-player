@@ -1808,7 +1808,7 @@ impl App {
             Some((Item::Audio { title, artist, .. }, _)) => format!("audio {title:?} {artist:?}"),
             Some((Item::Fail(e), _)) => format!("ERRORE {e}"),
         };
-        let m = self.media.as_ref().map(|m| format!(" | {} saltati={} {} pos {:.2}/{:.2} paused={} dims={:?}", m.name(), m.dropped(), if self.lightened() { "leggero" } else { "pieno" }, m.pos(), m.dur(), m.paused(), self.media_dims.get()));
+        let m = self.media.as_ref().map(|m| format!(" | {} suono={} saltati={} {} pos {:.2}/{:.2} paused={} dims={:?}", m.name(), m.sound(), m.dropped(), if self.lightened() { "leggero" } else { "pieno" }, m.pos(), m.dur(), m.paused(), self.media_dims.get()));
         let ow = self.entry().and_then(|e| self.apps.get(&e.ext)).and_then(|a| a.as_ref()).map(|a| {
             let f = |v: &Vec<openwith::AppItem>| v.iter().map(|x| format!("{}{}", x.name, if x.icon.is_some() { "" } else { "(senza icona)" })).collect::<Vec<_>>().join(", ");
             format!(" | vedi [{}] modifica [{}]", f(&a.view), f(&a.edit))

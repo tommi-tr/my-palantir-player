@@ -1,0 +1,26 @@
+name: Verifica una tantum
+on:
+  push:
+    branches: ["claude/vigilant-meitner-5dluf3"]
+jobs:
+  veri:
+    strategy:
+      fail-fast: false
+      matrix:
+        gruppo: [raw, kde]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: smoke-${{ hashFiles('Cargo.lock') }}
+          restore-keys: smoke-
+      - run: Start-ThreadJob { Install-WindowsFeature Server-Media-Foundation } | Out-Null; cargo build --locked --features testkit
+      - run: python -m pip install --quiet pillow; Install-WindowsFeature Server-Media-Foundation | Out-Null; python tools/verifica.py ${{ matrix.gruppo }}

@@ -105,9 +105,36 @@ jobs:
           name: schermate
           path: smoke
 
+  formati:
+    name: Prova tutti i formati dichiarati
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: smoke-${{ hashFiles('Cargo.lock') }}
+          restore-keys: smoke-
+      - run: cargo build --locked --features testkit
+      - run: tools/fetch-mpv.ps1 target/debug
+      - uses: LABSN/sound-ci-helpers@v1
+      - name: Apre un campione per ogni formato
+        run: tools/formati.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: formati
+          path: formati
+
   release:
     name: Pubblica
-    needs: [build, test, smoke]
+    needs: [build, test, smoke, formati]
     # Le versioni "-dev" non si pubblicano. Una versione già uscita non si riscrive.
     if: github.event_name == 'push' && !contains(needs.build.outputs.version, '-')
     runs-on: ubuntu-latest

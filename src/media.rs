@@ -48,6 +48,9 @@ pub trait Player {
     /// Fotogrammi saltati, per le prove automatiche.
     #[cfg(feature = "testkit")]
     fn dropped(&self) -> i64;
+    /// Se si sente anche l'audio, per le prove automatiche.
+    #[cfg(feature = "testkit")]
+    fn sound(&self) -> bool;
 }
 
 pub fn open(path: &Path, ext: &str, video: bool, g: &Gfx) -> std::result::Result<Box<dyn Player>, String> {
@@ -247,6 +250,10 @@ impl Player for MfPlayer {
     }
     fn name(&self) -> &'static str {
         "Media Foundation"
+    }
+    #[cfg(feature = "testkit")]
+    fn sound(&self) -> bool {
+        unsafe { self.eng.HasAudio().as_bool() }
     }
     #[cfg(feature = "testkit")]
     fn dropped(&self) -> i64 {
@@ -525,6 +532,10 @@ impl Player for Mpv {
     }
     fn name(&self) -> &'static str {
         "mpv"
+    }
+    #[cfg(feature = "testkit")]
+    fn sound(&self) -> bool {
+        self.geti(c"aid") > 0
     }
     #[cfg(feature = "testkit")]
     fn dropped(&self) -> i64 {
