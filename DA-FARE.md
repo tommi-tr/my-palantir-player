@@ -1,6 +1,6 @@
 # Da fare
 
-Situazione al 29 dicembre 2026, dopo la pubblicazione della versione 1.4.0.
+Situazione al 31 dicembre 2026, con la pubblicazione della versione 1.4.1.
 Tutto ciò che era stato chiesto è fatto e pubblicato. Restano solo controlli e pulizie, in ordine di importanza.
 
 ## Da provare su un computer vero
