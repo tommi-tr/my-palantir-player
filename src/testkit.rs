@@ -102,6 +102,11 @@ pub fn tick(hwnd: HWND) {
         }
         "lingua" => { peek(|a| { a.set.lang = if arg == "it" { crate::lang::Lang::It } else { crate::lang::Lang::En }; a.relang() }); crate::window::redraw(hwnd); }
         "scrivi" => crate::window::type_path(&arg),
+        // Il tasto Invio vero, premuto e rilasciato; "rilascia" è il solo rilascio.
+        "invio" => { post(WM_KEYDOWN, 0x0d, 0); post(WM_KEYUP, 0x0d, 0); }
+        "rilascia" => post(WM_KEYUP, 0x0d, 0),
+        // Invio tenuto premuto quando la finestra si apre: arrivano solo le ripetizioni e il rilascio.
+        "ripetuto" => { post(WM_KEYDOWN, 0x0d, 0x4000_0000); post(WM_KEYUP, 0x0d, 0); }
         "selezione" => {
             let v = crate::window::selected();
             log(format!("{} selezione {arg:?}: {v:?}", if v.as_deref() == Some(&arg) { "ok" } else { "ERRORE" }));

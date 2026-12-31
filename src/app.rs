@@ -194,6 +194,8 @@ pub struct App {
     pub toast: Option<(String, Instant)>,
     pub max: bool,
     pub full: bool,
+    /// Invio premuto qui e non ancora rilasciato: al rilascio si chiude.
+    pub enter: bool,
     pub handler_on: bool,
     pub last_move: Instant,
     pub acts: Vec<Act>,
@@ -300,6 +302,7 @@ impl App {
             toast: None,
             max: false,
             full: false,
+            enter: false,
             handler_on: false,
             last_move: now,
             acts: vec![],
@@ -1317,7 +1320,9 @@ impl App {
                 }
             }
             0x1b if self.full => self.act(Act::Fullscreen),
-            0x7a | 0x0d => self.act(Act::Fullscreen),
+            0x7a => self.act(Act::Fullscreen),
+            // Come il visualizzatore del Mac: Invio apre da Esplora file e Invio richiude.
+            0x0d if !ctrl && !shift && self.editing.is_none() => self.enter = true,
             0x70 => {
                 self.modal = Modal::Keys;
                 self.keys_scroll = Scroll::default();
@@ -1348,6 +1353,14 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Si chiude al rilascio: tenendo premuto Invio, le ripetizioni arriverebbero a Esplora file,
+    /// che riaprirebbe subito il file.
+    pub fn enter_up(&mut self) {
+        if std::mem::take(&mut self.enter) {
+            self.act(Act::Close);
+        }
     }
 
     pub fn toggle_loop(&mut self) {

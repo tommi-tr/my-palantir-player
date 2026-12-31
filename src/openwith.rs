@@ -11,6 +11,7 @@ use windows::core::{Interface, Result, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -262,6 +263,63 @@ pub fn list(ext: &str, kind: Kind) -> Apps {
     out
 }
 
+/// Testo di un valore del registro; `value` vuoto è quello predefinito.
+fn reg_text(root: HKEY, key: &str, value: &str) -> Option<String> {
+    let mut b = [0u16; 512];
+    let mut n = std::mem::size_of_val(&b) as u32;
+    unsafe {
+        RegGetValueW(root, PCWSTR(wide(key).as_ptr()), PCWSTR(wide(value).as_ptr()), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)).ok().ok()?;
+    }
+    let len = b.iter().position(|c| *c == 0).unwrap_or(b.len());
+    Some(String::from_utf16_lossy(&b[..len]))
+}
+
+/// I nomi dei valori di una chiave.
+fn reg_names(root: HKEY, key: &str) -> Vec<String> {
+    let mut v = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, PCWSTR(wide(key).as_ptr()), None, KEY_READ, &mut k).is_err() {
+            return v;
+        }
+        for i in 0.. {
+            let mut b = [0u16; 256];
+            let mut n = b.len() as u32;
+            if RegEnumValueW(k, i, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_err() {
+                break;
+            }
+            v.push(String::from_utf16_lossy(&b[..n as usize]));
+        }
+        let _ = RegCloseKey(k);
+    }
+    v
+}
+
+/// Il tipo (ProgID) con cui un'app dello Store si è registrata per questa estensione. Prima quello
+/// scelto dall'utente per il doppio clic, se è suo.
+fn store_class(ext: &str, id: &str) -> Option<String> {
+    let user = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
+    reg_text(HKEY_CURRENT_USER, &format!("{user}\\UserChoice"), "ProgId")
+        .into_iter()
+        .chain(reg_names(HKEY_CLASSES_ROOT, &format!(".{ext}\\OpenWithProgids")))
+        .chain(reg_names(HKEY_CURRENT_USER, &format!("{user}\\OpenWithProgids")))
+        .find(|c| reg_text(HKEY_CLASSES_ROOT, &format!("{c}\\Application"), "AppUserModelID").is_some_and(|a| a.eq_ignore_ascii_case(id)))
+}
+
+/// Apre il file come un doppio clic su un file di quel tipo.
+unsafe fn open_as(file: PCWSTR, class: &str) -> Result<()> {
+    let class = wide(class);
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_CLASSNAME | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: file,
+        lpClass: PCWSTR(class.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    ShellExecuteExW(&mut i)
+}
+
 /// Dice se il programma si è avviato.
 pub fn launch(l: &Launch, file: &Path) -> bool {
     com_sta();
@@ -285,14 +343,32 @@ pub fn launch(l: &Launch, file: &Path) -> bool {
                 if h.0 as usize > 32 { Ok(()) } else { Err(windows::core::Error::from_thread()) }
             }
             Launch::Package(id) => {
+                let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                // La via del doppio clic è quella che consegna il file a tutte le app. L'attivazione
+                // diretta con Foto può fallire, e Foto si apriva sulle raccolte senza l'immagine.
+                let class = store_class(&ext, id);
+                if let Some(c) = &class {
+                    if open_as(PCWSTR(p.as_ptr()), c).is_ok() {
+                        return Ok(());
+                    }
+                }
                 let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(p.as_ptr()), None)?;
                 let arr: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item)?;
                 let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
-                let id = wide(id);
-                m.ActivateForFile(PCWSTR(id.as_ptr()), &arr, PCWSTR::null())
-                    // Alcune app non dichiarano il formato: almeno le si apre.
-                    .or_else(|_| m.ActivateApplication(PCWSTR(id.as_ptr()), PCWSTR::null(), AO_NONE))
-                    .map(|_| ())
+                let wid = wide(id);
+                let sent = m.ActivateForFile(PCWSTR(wid.as_ptr()), &arr, PCWSTR::null()).map(|_| ());
+                let Err(e) = sent else { return Ok(()) };
+                // L'indirizzo con cui Microsoft documenta l'apertura di un'immagine in Foto.
+                if id.starts_with("Microsoft.Windows.Photos_") {
+                    let uri = wide(&format!("ms-photos:viewer?fileName={}", file.display()));
+                    let h = ShellExecuteW(None, None, PCWSTR(uri.as_ptr()), None, None, SW_SHOWNORMAL);
+                    return if h.0 as usize > 32 { Ok(()) } else { Err(e) };
+                }
+                // Un'app che dichiara il formato e non riceve il file è un errore, non si apre vuota.
+                if class.is_some() {
+                    return Err(e);
+                }
+                m.ActivateApplication(PCWSTR(wid.as_ptr()), PCWSTR::null(), AO_NONE).map(|_| ())
             }
         }
     })();

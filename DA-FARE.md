@@ -6,7 +6,7 @@ Tutto ciò che era stato chiesto è fatto e pubblicato. Restano solo controlli e
 ## Da provare su un computer vero
 
 1. **Rotazione di un video del telefono.** Le prove automatiche usano video MP4 e MOV creati apposta, non girati con un telefono. Su una copia: ruotarlo, passare a un altro file, tornare indietro, poi Ctrl+Z.
-2. **"Apri con" con le app del Microsoft Store** (per esempio Foto). Nelle prove automatiche si è verificato solo con programmi tradizionali.
+2. **"Apri con" → Foto.** Corretto: Foto deve mostrare l'immagine, non le raccolte. La prova automatica usa un'app dello Store finta, perché sulle macchine di GitHub Foto non c'è.
 3. **Rotazione in attesa allo spegnimento.** Ruotare un video e spegnere Windows senza chiudere Palantir: riaprendolo deve essere girato. Provata finora solo la chiusura del programma.
 4. **Effetto elastico dello scorrimento.** Che sia piacevole lo può giudicare solo chi lo usa.
 

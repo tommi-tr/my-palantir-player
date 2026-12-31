@@ -49,6 +49,23 @@ python -c "from PIL import ImageGrab; ImageGrab.grab().save(r'$out\w12-apricon-s
 Get-Process OpenWith, mspaint, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
 python -c "from PIL import Image; o = Image.open(r'$m\02 ruotata.jpeg').getexif().get(274); print('orientamento salvato chiudendo:', o); raise SystemExit(o != 3)"
 if ($LASTEXITCODE) { Write-Host '::error::rotazione persa chiudendo subito'; $male = 1 }
+# Invio chiude il programma, anche a schermo intero; mentre si rinomina conferma e basta.
+Copy-Item "$m\01 foto grande.jpg" "$m\zz invio.jpg"
+Run invio "$m\zz invio.jpg" @(
+  'ready', 'ripetuto', 'rilascia', 'wait 500', 'atteso zz invio.jpg',
+  'key 71', 'wait 400', 'scrivi zz rinominata', 'rilascia', 'fatto', 'wait 500', 'atteso zz rinominata.jpg',
+  'key 7a', 'wait 500', 'invio') 60
+# "Apri con" un'app dello Store: deve ricevere il file, non aprirsi vuota.
+try {
+  & "$root\tools\prova-store.ps1" $out
+  $avuto = "$env:PUBLIC\prova-store.txt"
+  Remove-Item $avuto -ErrorAction SilentlyContinue
+  Run store "$m\02 ruotata.jpeg" @('ready', 'wait 2500', 'log programmi', 'apricon provastore', 'wait 5000', 'quit') 60
+  $testo = "$(Get-Content $avuto -Raw -Encoding utf8 -ErrorAction SilentlyContinue)"
+  Write-Host "l'app dello Store ha ricevuto: $testo"
+  if (-not $testo.Contains('02 ruotata.jpeg')) { Write-Host '::error::"Apri con" non ha consegnato il file all''app dello Store'; $male = 1 }
+} catch { Write-Host "::error::prova dell'app dello Store: $_"; $male = 1 }
+finally { powershell -NoProfile -Command 'Get-AppxPackage Palantir.ProvaStore | Remove-AppxPackage' }
 # Un video ruotato mentre va, chiudendo subito: la rotazione deve restare nel file.
 Run chiusura "$m\20 filmato #1.mp4" @('ready', 'key 20', 'wait 700', 'key 52', 'quit') 60
 $r = "$(ffprobe -v error -select_streams v:0 -show_entries stream_side_data=rotation -of csv=p=0 "$m\20 filmato #1.mp4")".Trim(',', ' ')

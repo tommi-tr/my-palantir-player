@@ -316,7 +316,8 @@ texts! {
     K_PAGES: "PgUp PgDn", "Pag↑ Pag↓";
     K_SHIFT_ARROWS: "Shift + ← →", "Maiusc + ← →";
     K_DOUBLE: "Double-click", "Doppio clic";
-    K_FULL: "F   F11   Enter", "F   F11   Invio";
+    K_FULL: "F   F11", "F   F11";
+    K_ENTER: "Enter", "Invio";
     K_DELETE: "Del", "Canc";
     D_STEP: "Previous / next file", "File precedente / successivo";
     D_WHEEL: "Previous / next file (choose how many in the settings)", "File precedente / successivo (quanti, si sceglie nelle impostazioni)";
@@ -339,6 +340,7 @@ texts! {
     D_DOUBLE: "Actual size; full screen for videos", "Dimensioni reali; schermo intero per i video";
     D_ROTATE: "Rotate and save photo or video (Shift: the other way)", "Ruota e salva foto o video (Maiusc: verso opposto)";
     D_FULL: "Full screen (Esc to exit)", "Schermo intero (Esc per uscire)";
+    D_CLOSE: "Close; while renaming, confirm", "Chiudi; mentre rinomini, conferma";
     D_INFO: "Information about the file", "Informazioni sul file";
     D_ALL: "Select all formats", "Seleziona tutti i formati";
     D_MEDIA: "Photos and videos only, or everything again", "Solo foto e video, oppure di nuovo tutto";

@@ -1114,6 +1114,7 @@ impl App {
             (tx::K_DOUBLE.s(), tx::D_DOUBLE),
             ("R", tx::D_ROTATE),
             (tx::K_FULL.s(), tx::D_FULL),
+            (tx::K_ENTER.s(), tx::D_CLOSE),
             ("I", tx::D_INFO),
             ("A", tx::D_ALL),
             ("V", tx::D_MEDIA),

@@ -524,18 +524,27 @@ unsafe extern "system" fn proc(hwnd: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             // Alt+Invio resta uno schermo intero; le altre combinazioni con Alt sono di Windows.
-            if m == WM_SYSKEYDOWN && w.0 as u16 != VK_RETURN.0 {
+            let alt = m == WM_SYSKEYDOWN;
+            if alt && w.0 as u16 != VK_RETURN.0 {
                 return DefWindowProcW(hwnd, m, w, l);
             }
             let (c, s) = mods();
             let repeat = l.0 & 0x4000_0000 != 0;
-            let k = w.0 as u16;
+            let k = if alt { VK_F11.0 } else { w.0 as u16 };
             // Tenere premuto ha senso per scorrere, non per gli interruttori.
             let ok = !repeat || matches!(k, 0x21..=0x28 | 0xbb | 0xbd | 0x6b | 0x6d);
             if ok && with(|a| a.key_down(k, c, s)).unwrap_or(false) {
                 redraw(hwnd);
                 return zero;
             }
+        }
+        WM_KEYUP if w.0 as u16 == VK_RETURN.0 => {
+            with(|a| a.enter_up());
+            return zero;
+        }
+        // Il rilascio andrà a un'altra finestra.
+        WM_KILLFOCUS => {
+            with(|a| a.enter = false);
         }
         WM_SYSCHAR if w.0 == 13 => return zero,
         WM_SETCURSOR if (l.0 & 0xffff) as u32 == HTCLIENT => {
