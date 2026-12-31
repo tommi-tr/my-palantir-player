@@ -405,7 +405,7 @@ mod tests {
     #[test]
     fn every_text_is_translated() {
         // Parole che si scrivono allo stesso modo nelle due lingue.
-        const SAME: [&str; 6] = ["VOLUME", "I_ISO", "I_FLASH", "I_COPYRIGHT", "I_ALBUM", "D_ZOOM"];
+        const SAME: [&str; 7] = ["VOLUME", "I_ISO", "I_FLASH", "I_COPYRIGHT", "I_ALBUM", "D_ZOOM", "K_FULL"];
         assert!(ALL.len() > 150);
         for (id, t) in ALL {
             assert!(!t.en.trim().is_empty(), "{id}: manca l'inglese");

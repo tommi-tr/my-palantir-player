@@ -297,7 +297,7 @@ fn reg_names(root: HKEY, key: &str) -> Vec<String> {
 
 /// Il tipo (ProgID) con cui un'app dello Store si è registrata per questa estensione. Prima quello
 /// scelto dall'utente per il doppio clic, se è suo.
-fn store_class(ext: &str, id: &str) -> Option<String> {
+pub fn store_class(ext: &str, id: &str) -> Option<String> {
     let user = format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.{ext}");
     reg_text(HKEY_CURRENT_USER, &format!("{user}\\UserChoice"), "ProgId")
         .into_iter()

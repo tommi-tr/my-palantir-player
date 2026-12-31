@@ -64,6 +64,8 @@ try {
   $testo = "$(Get-Content $avuto -Raw -Encoding utf8 -ErrorAction SilentlyContinue)"
   Write-Host "l'app dello Store ha ricevuto: $testo"
   if (-not $testo.Contains('02 ruotata.jpeg')) { Write-Host '::error::"Apri con" non ha consegnato il file all''app dello Store'; $male = 1 }
+  # Deve essere passato dalla via del doppio clic, quella che serve a Foto.
+  if (-not (Select-String -Path "$out\store.txt.log" -SimpleMatch 'classe Some(')) { Write-Host '::error::tipo dell''app dello Store non trovato nel registro'; $male = 1 }
 } catch { Write-Host "::error::prova dell'app dello Store: $_"; $male = 1 }
 finally { powershell -NoProfile -Command 'Get-AppxPackage Palantir.ProvaStore | Remove-AppxPackage' }
 # Un video ruotato mentre va, chiudendo subito: la rotazione deve restare nel file.

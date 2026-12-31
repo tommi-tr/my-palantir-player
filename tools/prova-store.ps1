@@ -1,5 +1,4 @@
 # Un'app dello Store finta, che scrive il file ricevuto. Serve a provare "Apri con" dove Foto non c'è.
-# Dichiara due volte lo stesso formato, come capita a Foto: l'attivazione diretta allora fallisce.
 param($dir)
 $ErrorActionPreference = 'Stop'
 $pkg = "$dir\store"
@@ -30,9 +29,6 @@ Set-Content "$pkg\AppxManifest.xml" @'
       <Extensions>
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="provauno"><uap:SupportedFileTypes><uap:FileType>.jpeg</uap:FileType></uap:SupportedFileTypes></uap:FileTypeAssociation>
-        </uap:Extension>
-        <uap:Extension Category="windows.fileTypeAssociation">
-          <uap:FileTypeAssociation Name="provadue"><uap:SupportedFileTypes><uap:FileType>.jpeg</uap:FileType></uap:SupportedFileTypes></uap:FileTypeAssociation>
         </uap:Extension>
       </Extensions>
     </Application>

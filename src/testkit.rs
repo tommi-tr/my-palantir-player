@@ -123,7 +123,15 @@ pub fn tick(hwnd: HWND) {
         "apricon" => {
             let r = peek(|a| {
                 let l = a.entry().and_then(|e| a.apps.get(&e.ext)).and_then(|x| x.as_ref()).and_then(|x| x.view.iter().chain(&x.edit).find(|i| i.name.to_lowercase().contains(&arg.to_lowercase())).cloned());
-                l.map(|l| { let s = format!("{:?}", l.launch); a.launch(l.launch, l.name); s })
+                let ext = a.entry().map(|e| e.ext.clone()).unwrap_or_default();
+                l.map(|l| {
+                    let mut s = format!("{:?}", l.launch);
+                    if let crate::openwith::Launch::Package(id) = &l.launch {
+                        s += &format!(" classe {:?}", crate::openwith::store_class(&ext, id));
+                    }
+                    a.launch(l.launch, l.name);
+                    s
+                })
             });
             log(format!("apro con {arg}: {:?}", r.flatten()));
         }
